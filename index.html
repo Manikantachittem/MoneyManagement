@@ -90,10 +90,12 @@ table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-bl
 </style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head><body>
 <header><h1>My money</h1>
 <nav id="nav"><a href="#overview">Overview</a><a href="#cards">Cards</a><a href="#accounts">Accounts</a><a href="#investments">Investments</a></nav>
-<div class="hr"><span id="st">Loading…</span><select id="cur" aria-label="Display currency" title="Display currency (amounts are not converted)"></select></div></header>
+<div class="hr"><span id="st">Loading…</span><button class="sm" id="so" hidden>Sign out</button><select id="cur" aria-label="Display currency" title="Display currency (amounts are not converted)"></select></div></header>
 <main id="app"><p class="note">Loading your money…</p></main>
 <div class="ov" id="ov"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dt"><h2 id="dt"></h2><form id="fm" novalidate><div class="f" id="ff"></div><p id="fnote"></p><div class="acts"><button type="button" id="cx">Cancel</button><button class="pri" type="submit" id="sv">Save</button></div></form></div></div>
 <div id="toast" role="status"><span id="tm"></span><button id="tu" type="button">Undo</button></div>
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js"></script>
 <script>
 {
 const $=s=>document.querySelector(s);
@@ -140,7 +142,7 @@ const tail=i=>i.last4?' ··'+esc(i.last4):'';
 function dueRow(x){const dl=Math.round((x.d-today())/864e5);const when=x.paid?'Paid':dl===0?'due today':dl===1?'due tomorrow':'in '+dl+' days';
  return `<li class="${x.paid?'paid':(!x.info&&dl<=5?'soon':'')}"><div class="d">${x.d.getDate()}<small>${esc(x.d.toLocaleDateString(undefined,{month:'short'}))}</small></div><div><b>${esc(x.i.name)}</b>${tail(x.i)}<span class="sub">${esc(x.what)} · ${when}${x.amt?' · '+m(x.amt):''}</span></div>${x.info?'':`<button class="sm" data-paid="${esc(x.i.id)}" data-ym="${ym(x.d)}">${x.paid?'Undo':'Mark paid'}</button>`}</li>`}
 
-const privacy=`<div class="panel"><h2>Privacy</h2><p class="note">Your data is saved to your own account space for this page. Nobody else can read it, even if you share the page. Store only the last 4 digits of cards and accounts. Never enter full card numbers, CVVs, PINs or passwords; the app refuses anything that looks like a full number.</p></div>`;
+const privacy=`<div class="panel"><h2>Privacy</h2><p class="note">Your data is saved in your own Supabase database, and its security rules let each login see only its own data. Store only the last 4 digits of cards and accounts. Never enter full card numbers, CVVs, PINs or passwords; the app refuses anything that looks like a full number.</p></div>`;
 const backup=`<div class="panel"><h2>Backup</h2><p class="note">Copy everything as text to keep somewhere safe, or paste a backup back in.</p><div class="acts"><button data-act="copy">Copy backup</button><button data-act="restore">Restore</button><button data-act="wipe">Delete all</button></div></div>`;
 
 function vOverview(){const T=totals(),D=dues();
@@ -178,6 +180,8 @@ const VIEWS={overview:vOverview,cards:()=>vList('card'),accounts:()=>vList('acco
 function render(){const v=VIEWS[location.hash.slice(1)]?location.hash.slice(1):'overview';
  for(const a of document.querySelectorAll('nav a'))a.toggleAttribute('aria-current',a.getAttribute('href')==='#'+v),a.getAttribute('href')==='#'+v&&a.setAttribute('aria-current','page');
  $('#cur').value=state.currency;
+ $('#so').hidden=mode!=='sb';
+ if(mode==='auth'){$('#app').innerHTML=vAuth();return}
  if(mode==='loading'){$('#app').innerHTML=`<p class="note">Loading your money…</p>${loadMsg?`<p class="banner">${esc(loadMsg)}</p>`:''}`;return}
  const sample=state.items.some(i=>i.sample);
  $('#app').innerHTML=(banner?`<p class="banner">${esc(banner)}</p>`:'')+(sample?`<p class="banner">You're looking at sample data. <button class="link" data-act="unsample">Remove sample data</button></p>`:'')+VIEWS[v]()}
@@ -186,8 +190,8 @@ const st=t=>{$('#st').textContent=t};
 function change(){ver++;render();clearTimeout(tmr);tmr=setTimeout(flush,400);st('Saving…')}
 async function flush(){if(saving){tmr=setTimeout(flush,300);return}
  saving=true;const v=ver,body=JSON.parse(JSON.stringify(state));
- try{if(mode==='db')await ref.set(body);else if(mode==='local')localStorage.setItem(LK,JSON.stringify(body));savedVer=v;st(mode==='db'?'Saved':mode==='local'?'Saved in this browser':'Not saved')}
- catch(e){const c=e&&e.code;st(c==='invalid_argument'?"Can't save: view-only access":c==='quota_exceeded'?'Storage is full':'Save failed, retrying');if(c!=='invalid_argument'&&c!=='quota_exceeded')setTimeout(()=>{if(savedVer!==ver)flush()},3000)}
+ try{if(mode==='sb')await sbSave(body);else if(mode==='local')localStorage.setItem(LK,JSON.stringify(body));savedVer=v;st(mode==='sb'?'Saved':mode==='local'?'Saved in this browser':'Not saved')}
+ catch(e){st('Save failed, retrying');console.error(e);setTimeout(()=>{if(savedVer!==ver)flush()},5000)}
  saving=false;if(ver!==v)flush()}
 function normalize(d){return{currency:CURS.includes(d&&d.currency)?d.currency:guessCur(),items:Array.isArray(d&&d.items)?d.items.filter(x=>x&&typeof x==='object'&&['card','account','invest'].includes(x.kind)).map(x=>({...x,id:String(x.id||uid())})):[]}}
 
@@ -254,14 +258,21 @@ window.addEventListener('hashchange',render);
 
 function fallback(msg){try{const s=localStorage.getItem(LK);state=normalize(s?JSON.parse(s):null);mode='local'}catch(e){mode='mem';msg='Your browser blocks saving here, so changes will be lost when you close the page.'}banner=msg;st(mode==='local'?'Saved in this browser':'Not saved');render()}
 render();
-(async()=>{let db=null,user=null,id=null;
- try{if(window.claude&&window.claude.use){[db,user]=await Promise.all([window.claude.use('db'),window.claude.use('user')]);if(user)id=await user.id()}}catch(e){}
- if(!(db&&id))return fallback(db||user?'Sign in to save to your account. For now, data stays in this browser only.':'Data is saved in this browser only.');
- ref=db.doc('data/users/'+id+'/vault');
- const to=setTimeout(()=>{if(mode==='loading'){loadMsg="Can't reach your saved data yet. Still trying; check your connection.";render()}else banner='Your saved data may be out of date until the connection returns.'},10000);
- ref.onSnapshot(s=>{if(!s.metadata.fromCache){clearTimeout(to);if(banner.startsWith('Your saved data may'))banner=''}
-  if(saving||ver!==savedVer)return;state=normalize(s.exists?s.data():null);mode='db';st('Saved');render()},
-  e=>{clearTimeout(to);if(mode==='loading')fallback("Couldn't reach your account storage, so data is saved in this browser for now.");else st('Sync stopped. Reload to reconnect')})})();
+const CFG=window.MONEY_CONFIG||{};let sb=null,sbUser=null;
+async function sbLoad(){const {data,error}=await sb.from('vaults').select('data').eq('user_id',sbUser.id).maybeSingle();if(error)throw error;state=normalize(data&&data.data);savedVer=ver;mode='sb';banner='';st('Saved');render()}
+async function sbSave(body){const {error}=await sb.from('vaults').upsert({user_id:sbUser.id,data:body,updated_at:new Date().toISOString()});if(error)throw error}
+function vAuth(){return `<section style="max-width:440px"><h2>Sign in</h2><p class="note">Your money data lives in your own Supabase database. Each login sees only its own data.</p><form id="auth" class="f" style="grid-template-columns:minmax(0,1fr)" novalidate><label>Email<input name="email" type="email" autocomplete="email" required></label><label>Password (8 or more characters)<input name="pw" type="password" autocomplete="current-password" minlength="8" required></label><p id="aerr" style="margin:0"></p><div class="acts"><button class="pri" type="submit" value="in">Sign in</button><button type="submit" value="up">Create account</button></div></form></section>`}
+document.addEventListener('submit',async e=>{if(e.target.id!=='auth')return;e.preventDefault();const fd=new FormData(e.target),go=e.submitter&&e.submitter.value,email=String(fd.get('email')||'').trim(),password=String(fd.get('pw')||''),out=$('#aerr');
+ if(!email||password.length<8){out.textContent='Enter your email and a password of at least 8 characters.';return}
+ out.textContent='Working…';
+ try{const r=go==='up'?await sb.auth.signUp({email,password}):await sb.auth.signInWithPassword({email,password});if(r.error)throw r.error;if(!r.data.session)out.textContent='Check your email to confirm your account, then sign in here.'}catch(x){out.textContent=x.message||'Sign-in failed.'}});
+$('#so').onclick=()=>sb&&sb.auth.signOut();
+if(CFG.supabaseUrl&&CFG.supabaseAnonKey&&window.supabase){
+ sb=window.supabase.createClient(CFG.supabaseUrl,CFG.supabaseAnonKey);
+ sb.auth.onAuthStateChange((ev,session)=>{const u=session&&session.user;
+  if(u){if(!sbUser||sbUser.id!==u.id){sbUser=u;mode='loading';render();setTimeout(()=>sbLoad().catch(x=>{console.error(x);loadMsg="Couldn't load your data: "+(x.message||'unknown error');render()}),0)}}
+  else{sbUser=null;state=normalize(null);mode='auth';st('Signed out');render()}});
+}else fallback(CFG.supabaseUrl?"Couldn't load the database library, so data is saved in this browser for now.":'No database is set up yet (see config.js), so data is saved in this browser only.');
 }
 </script>
 </body></html>
