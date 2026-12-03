@@ -8,6 +8,7 @@ A private, single-page tracker for credit and debit cards, bank accounts, loans 
 - Investment gain/loss
 - Backup and restore as JSON text
 - Email + password sign-in; each login sees only its own data (Firestore security rules)
+- New email sign-ups must confirm their address through a link before they can see or save any data; the sign-up form also rejects malformed, test, typo'd and disposable addresses
 
 It stores only the last 4 digits of any card or account and refuses anything that looks like a full number. Never store CVVs, PINs or passwords.
 
