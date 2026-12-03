@@ -95,7 +95,9 @@ table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-bl
 <div class="ov" id="ov"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dt"><h2 id="dt"></h2><form id="fm" novalidate><div class="f" id="ff"></div><p id="fnote"></p><div class="acts"><button type="button" id="cx">Cancel</button><button class="pri" type="submit" id="sv">Save</button></div></form></div></div>
 <div id="toast" role="status"><span id="tm"></span><button id="tu" type="button">Undo</button></div>
 <script src="config.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/firebase@13.3.0/firebase-app-compat.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/firebase@13.3.0/firebase-auth-compat.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/firebase@13.3.0/firebase-firestore-compat.js"></script>
 <script>
 {
 const $=s=>document.querySelector(s);
@@ -142,7 +144,7 @@ const tail=i=>i.last4?' ··'+esc(i.last4):'';
 function dueRow(x){const dl=Math.round((x.d-today())/864e5);const when=x.paid?'Paid':dl===0?'due today':dl===1?'due tomorrow':'in '+dl+' days';
  return `<li class="${x.paid?'paid':(!x.info&&dl<=5?'soon':'')}"><div class="d">${x.d.getDate()}<small>${esc(x.d.toLocaleDateString(undefined,{month:'short'}))}</small></div><div><b>${esc(x.i.name)}</b>${tail(x.i)}<span class="sub">${esc(x.what)} · ${when}${x.amt?' · '+m(x.amt):''}</span></div>${x.info?'':`<button class="sm" data-paid="${esc(x.i.id)}" data-ym="${ym(x.d)}">${x.paid?'Undo':'Mark paid'}</button>`}</li>`}
 
-const privacy=`<div class="panel"><h2>Privacy</h2><p class="note">Your data is saved in your own Supabase database, and its security rules let each login see only its own data. Store only the last 4 digits of cards and accounts. Never enter full card numbers, CVVs, PINs or passwords; the app refuses anything that looks like a full number.</p></div>`;
+const privacy=`<div class="panel"><h2>Privacy</h2><p class="note">Your data is saved in your own Google Cloud Firestore database, and its security rules let each login see only its own data. Store only the last 4 digits of cards and accounts. Never enter full card numbers, CVVs, PINs or passwords; the app refuses anything that looks like a full number.</p></div>`;
 const backup=`<div class="panel"><h2>Backup</h2><p class="note">Copy everything as text to keep somewhere safe, or paste a backup back in.</p><div class="acts"><button data-act="copy">Copy backup</button><button data-act="restore">Restore</button><button data-act="wipe">Delete all</button></div></div>`;
 
 function vOverview(){const T=totals(),D=dues();
@@ -258,21 +260,25 @@ window.addEventListener('hashchange',render);
 
 function fallback(msg){try{const s=localStorage.getItem(LK);state=normalize(s?JSON.parse(s):null);mode='local'}catch(e){mode='mem';msg='Your browser blocks saving here, so changes will be lost when you close the page.'}banner=msg;st(mode==='local'?'Saved in this browser':'Not saved');render()}
 render();
-const CFG=window.MONEY_CONFIG||{};let sb=null,sbUser=null;
-async function sbLoad(){const {data,error}=await sb.from('vaults').select('data').eq('user_id',sbUser.id).maybeSingle();if(error)throw error;state=normalize(data&&data.data);savedVer=ver;mode='sb';banner='';st('Saved');render()}
-async function sbSave(body){const {error}=await sb.from('vaults').upsert({user_id:sbUser.id,data:body,updated_at:new Date().toISOString()});if(error)throw error}
-function vAuth(){return `<section style="max-width:440px"><h2>Sign in</h2><p class="note">Your money data lives in your own Supabase database. Each login sees only its own data.</p><form id="auth" class="f" style="grid-template-columns:minmax(0,1fr)" novalidate><label>Email<input name="email" type="email" autocomplete="email" required></label><label>Password (8 or more characters)<input name="pw" type="password" autocomplete="current-password" minlength="8" required></label><p id="aerr" style="margin:0"></p><div class="acts"><button class="pri" type="submit" value="in">Sign in</button><button type="submit" value="up">Create account</button></div></form></section>`}
+const CFG=window.MONEY_CONFIG||{};let auth=null,fs=null,sbUser=null;
+const vaultRef=()=>fs.collection('vaults').doc(sbUser.uid);
+async function sbLoad(){const snap=await vaultRef().get();state=normalize(snap.exists?snap.data():null);savedVer=ver;mode='sb';banner='';st('Saved');render()}
+async function sbSave(body){await vaultRef().set({...body,updatedAt:new Date().toISOString()})}
+const AUTHMSG={'auth/invalid-credential':'Wrong email or password.','auth/wrong-password':'Wrong email or password.','auth/user-not-found':'No account with that email. Use Create account.','auth/email-already-in-use':'That email already has an account. Use Sign in.','auth/invalid-email':'That email address looks wrong.','auth/weak-password':'Choose a longer password.','auth/too-many-requests':'Too many tries. Wait a few minutes and try again.','auth/operation-not-allowed':'Email sign-in is not turned on in Firebase yet (Authentication > Sign-in method).'};
+function vAuth(){return `<section style="max-width:440px"><h2>Sign in</h2><p class="note">Your money data lives in your own Google Cloud Firestore database. Each login sees only its own data.</p><form id="auth" class="f" style="grid-template-columns:minmax(0,1fr)" novalidate><label>Email<input name="email" type="email" autocomplete="email" required></label><label>Password (8 or more characters)<input name="pw" type="password" autocomplete="current-password" minlength="8" required></label><p id="aerr" style="margin:0"></p><div class="acts"><button class="pri" type="submit" value="in">Sign in</button><button type="submit" value="up">Create account</button></div><p class="note" style="margin:0"><button class="link" type="button" data-act="reset">Forgot password?</button></p></form></section>`}
 document.addEventListener('submit',async e=>{if(e.target.id!=='auth')return;e.preventDefault();const fd=new FormData(e.target),go=e.submitter&&e.submitter.value,email=String(fd.get('email')||'').trim(),password=String(fd.get('pw')||''),out=$('#aerr');
  if(!email||password.length<8){out.textContent='Enter your email and a password of at least 8 characters.';return}
  out.textContent='Working…';
- try{const r=go==='up'?await sb.auth.signUp({email,password}):await sb.auth.signInWithPassword({email,password});if(r.error)throw r.error;if(!r.data.session)out.textContent='Check your email to confirm your account, then sign in here.'}catch(x){out.textContent=x.message||'Sign-in failed.'}});
-$('#so').onclick=()=>sb&&sb.auth.signOut();
-if(CFG.supabaseUrl&&CFG.supabaseAnonKey&&window.supabase){
- sb=window.supabase.createClient(CFG.supabaseUrl,CFG.supabaseAnonKey);
- sb.auth.onAuthStateChange((ev,session)=>{const u=session&&session.user;
-  if(u){if(!sbUser||sbUser.id!==u.id){sbUser=u;mode='loading';render();setTimeout(()=>sbLoad().catch(x=>{console.error(x);loadMsg="Couldn't load your data: "+(x.message||'unknown error');render()}),0)}}
+ try{if(go==='up')await auth.createUserWithEmailAndPassword(email,password);else await auth.signInWithEmailAndPassword(email,password)}catch(x){out.textContent=AUTHMSG[x&&x.code]||(x&&x.message)||'Sign-in failed.'}});
+document.addEventListener('click',async e=>{if(!e.target.closest('[data-act=reset]'))return;const em=String(($('#auth [name=email]')||{}).value||'').trim(),out=$('#aerr');if(!em){out.textContent='Type your email above first.';return}
+ try{await auth.sendPasswordResetEmail(em);out.textContent='If that email has an account, a reset link is on its way.'}catch(x){out.textContent=AUTHMSG[x&&x.code]||'Could not send the reset email.'}});
+$('#so').onclick=()=>auth&&auth.signOut();
+if(CFG.apiKey&&CFG.projectId&&window.firebase){
+ firebase.initializeApp(CFG);auth=firebase.auth();fs=firebase.firestore();
+ auth.onAuthStateChanged(u=>{
+  if(u){if(!sbUser||sbUser.uid!==u.uid){sbUser=u;mode='loading';render();sbLoad().catch(x=>{console.error(x);loadMsg="Couldn't load your data: "+(x.message||'unknown error');render()})}}
   else{sbUser=null;state=normalize(null);mode='auth';st('Signed out');render()}});
-}else fallback(CFG.supabaseUrl?"Couldn't load the database library, so data is saved in this browser for now.":'No database is set up yet (see config.js), so data is saved in this browser only.');
+}else fallback(CFG.apiKey?"Couldn't load the database library, so data is saved in this browser for now.":'No database is set up yet (see config.js), so data is saved in this browser only.');
 }
 </script>
 </body></html>

@@ -1,27 +1,35 @@
 # My money
 
-A private, single-page tracker for credit and debit cards, bank accounts, loans and investments, backed by your own Supabase database.
+A private, single-page tracker for credit and debit cards, bank accounts, loans and investments, backed by your own Google Cloud Firestore database (through Firebase).
 
 - Net worth, asset allocation and amounts owed at a glance
 - Upcoming card and loan due dates with "mark paid"
 - Credit utilisation per card
 - Investment gain/loss
 - Backup and restore as JSON text
-- Email + password sign-in; each login sees only its own data (Row Level Security)
+- Email + password sign-in; each login sees only its own data (Firestore security rules)
 
 It stores only the last 4 digits of any card or account and refuses anything that looks like a full number. Never store CVVs, PINs or passwords.
 
-## Setup
+## Setup (about 10 minutes)
 
-1. **Create a Supabase project** at <https://supabase.com> (free tier is fine).
-2. **Create the table:** in the Supabase dashboard open *SQL Editor*, paste the contents of [`supabase/schema.sql`](supabase/schema.sql) and click *Run*.
-3. **Add your keys:** in *Project Settings > API Keys* copy the **Project URL** and the **anon / publishable** key into [`config.js`](config.js).
-   Both are designed to be public. **Never** use the `service_role` / secret key in this app.
-4. **Set the site URL:** in *Authentication > URL Configuration*, set *Site URL* to wherever you host the app, so confirmation emails link back to it.
-5. **Host it:** this is a static site (no build step). Any static host works, for example Netlify, Cloudflare Pages or Vercel, connected to this repo. You can also open `index.html` locally while testing.
+1. **Create a Firebase project** at <https://console.firebase.google.com> (you can pick an existing Google Cloud project). The free Spark plan is enough.
+2. **Turn on sign-in:** *Build > Authentication > Get started > Sign-in method*, enable **Email/Password**.
+3. **Create the database:** *Build > Firestore Database > Create database*, choose a location near you, start in **production mode**.
+4. **Add the security rules:** in *Firestore > Rules*, replace everything with the contents of [`firestore.rules`](firestore.rules) and click *Publish*.
+5. **Register the web app:** *Project settings > General > Your apps > Add app > Web (</>)*. Copy the `firebaseConfig` values into [`config.js`](config.js).
+   These values are public by design. **Never** put a service-account key in the app.
+6. **Host it** (free) with Firebase Hosting:
+   ```sh
+   npm install -g firebase-tools
+   firebase login
+   firebase use --add          # pick your project
+   firebase deploy             # deploys hosting + firestore rules
+   ```
+   Your app will be at `https://<project-id>.web.app`. That domain is already allowed for sign-in. If you host elsewhere, add the domain under *Authentication > Settings > Authorized domains*.
 
 If `config.js` is left empty, the app falls back to saving data in the browser's localStorage.
 
 ## Moving existing data in
 
-If you already have data in another copy of the app, use *Copy backup* there and *Restore* here after signing in.
+Use *Copy backup* in your old copy of the app and *Restore* here after signing in.
