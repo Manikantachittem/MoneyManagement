@@ -1,8 +1,12 @@
-// Supabase connection for My money.
-// Paste your project's URL and its *anon / publishable* key here.
-// Both are safe to be public: Row Level Security (see supabase/schema.sql) protects the data.
-// NEVER put the service_role / secret key in this file.
+// Firebase (Google Cloud) connection for My money.
+// Paste the web app config from Firebase console > Project settings > General > Your apps > SDK setup and configuration > Config.
+// These values are public by design: the Firestore security rules (firestore.rules) protect the data.
+// NEVER put a service-account JSON or any private key in this file.
 window.MONEY_CONFIG = {
-  supabaseUrl: "",      // e.g. "https://abcd1234.supabase.co"
-  supabaseAnonKey: ""   // Project Settings > API Keys > anon / publishable key
+  apiKey: "",
+  authDomain: "",
+  projectId: "",
+  storageBucket: "",
+  messagingSenderId: "",
+  appId: ""
 };
