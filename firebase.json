@@ -1,7 +1,9 @@
 {
   "firestore": { "rules": "firestore.rules" },
   "hosting": {
-    "public": ".",
-    "ignore": ["firebase.json", "firestore.rules", "README.md", "**/.*"]
+    "public": "dist",
+    "predeploy": ["npm run build"],
+    "ignore": ["**/.*", "**/*.map"],
+    "rewrites": [{ "source": "**", "destination": "/index.html" }]
   }
 }
