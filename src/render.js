@@ -1,5 +1,5 @@
 import { $, esc } from './lib/dom.js';
-import { S } from './store.js';
+import { S, otherCurrencyLinked } from './store.js';
 import { overviewView } from './views/overview.js';
 import { listView } from './views/lists.js';
 import { authView, verifyView } from './views/auth.js';
@@ -25,6 +25,20 @@ function pageTitle(view) {
   if (view !== 'overview') return TITLES[view];
   const name = firstName();
   return [greeting() + (name ? ', ' + name : ''), new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })];
+}
+
+/** Banners about linked banks: ones that need signing in again, and accounts left out for being in another currency. */
+function linkedNotes() {
+  let out = '';
+  for (const [itemId, c] of Object.entries(S.connections)) {
+    if (c.status === 'relogin') out += `<p class="banner">${esc(c.institution || 'A linked bank')} needs you to sign in again. <button class="link" data-relink="${esc(itemId)}">Reconnect</button></p>`;
+  }
+  const other = otherCurrencyLinked();
+  if (other.length) {
+    const codes = [...new Set(other.map((i) => i.currency))].join(', ');
+    out += `<p class="banner">${other.length} linked account${other.length > 1 ? 's are' : ' is'} in ${esc(codes)}, so ${other.length > 1 ? "they're" : "it's"} not in these ${esc(S.data.currency)} totals. Change the currency in Settings to see ${other.length > 1 ? 'them' : 'it'}.</p>`;
+  }
+  return out;
 }
 
 export function render() {
@@ -57,7 +71,8 @@ export function render() {
   const hasSample = S.data.items.some((i) => i.sample);
   const notes =
     (S.banner ? `<p class="banner">${esc(S.banner)}</p>` : '') +
-    (hasSample ? `<p class="banner">You're looking at sample data. <button class="link" data-act="unsample">Remove it</button></p>` : '');
+    (hasSample ? `<p class="banner">You're looking at sample data. <button class="link" data-act="unsample">Remove it</button></p>` : '') +
+    linkedNotes();
   if (notes) html = html.replace('<div class="sheet">', '<div class="sheet">' + notes);
   $('#app').innerHTML = html;
 }

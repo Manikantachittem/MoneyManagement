@@ -1,0 +1,15 @@
+{
+  "name": "my-money-functions",
+  "private": true,
+  "description": "Cloud Functions that link bank, card and investment accounts through Plaid.",
+  "type": "module",
+  "main": "index.js",
+  "engines": {
+    "node": "22"
+  },
+  "dependencies": {
+    "firebase-admin": "^14.5.1",
+    "firebase-functions": "^7.4.0",
+    "plaid": "^52.0.0"
+  }
+}

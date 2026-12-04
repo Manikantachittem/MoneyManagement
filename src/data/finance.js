@@ -5,13 +5,15 @@ const KINDS = ['card', 'account', 'invest'];
 
 export const isCredit = (item) => item.kind === 'card' && item.type !== 'Debit';
 
-/** Clean up stored or restored data into { currency, items }. */
+/** Clean up stored or restored data into { currency, items, linkedPaid? }. */
 export function normalize(data, fallbackCurrency = guessCurrency()) {
+  const linkedPaid = data?.linkedPaid && typeof data.linkedPaid === 'object' && !Array.isArray(data.linkedPaid) ? { linkedPaid: { ...data.linkedPaid } } : {};
   return {
+    ...linkedPaid,
     currency: CURRENCIES.includes(data?.currency) ? data.currency : fallbackCurrency,
     items: Array.isArray(data?.items)
       ? data.items
-          .filter((x) => x && typeof x === 'object' && KINDS.includes(x.kind))
+          .filter((x) => x && typeof x === 'object' && KINDS.includes(x.kind) && !x.linked)
           .map((x) => ({ ...x, id: String(x.id || uid()) }))
       : [],
   };

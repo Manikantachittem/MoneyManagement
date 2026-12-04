@@ -8,6 +8,8 @@ import { money as fmtMoney, moneyHtml, compact as fmtCompact } from './lib/forma
  * banner:  notice shown above the content
  * loadMsg: notice shown while loading
  * user:    the signed-in Firebase user, or null
+ * linked:  accounts synced from linked banks (read-only, kept by the server)
+ * connections: { [itemId]: { institution, status, error, lastSync } } for each linked bank
  */
 export const S = {
   data: normalize(null),
@@ -15,13 +17,29 @@ export const S = {
   banner: '',
   loadMsg: '',
   user: null,
+  linked: [],
+  connections: {},
 };
 
 // Currency helpers that use the current currency.
 export const money = (value, digits) => fmtMoney(value, S.data.currency, digits);
 export const m = (value, digits) => moneyHtml(value, S.data.currency, digits);
 export const compact = (value) => fmtCompact(value, S.data.currency);
-export const itemsOf = (kind) => S.data.items.filter((i) => i.kind === kind);
+/** Linked accounts in another currency than the one shown; they're left out of totals. */
+export const otherCurrencyLinked = () => S.linked.filter((i) => i.currency && i.currency !== S.data.currency);
+
+/**
+ * Everything to show: items added by hand plus linked accounts in the shown currency.
+ * "Mark paid" on a linked card is remembered in data.linkedPaid, since linked items aren't saved by the app.
+ */
+export function allItems() {
+  const paid = S.data.linkedPaid || {};
+  const linked = S.linked
+    .filter((i) => !i.currency || i.currency === S.data.currency)
+    .map((i) => (paid[i.id] !== undefined ? { ...i, paidFor: paid[i.id] } : i));
+  return [...S.data.items, ...linked];
+}
+export const itemsOf = (kind) => allItems().filter((i) => i.kind === kind);
 
 // --- Rendering hook -------------------------------------------------------
 let renderFn = () => {};

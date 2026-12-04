@@ -2,7 +2,7 @@ import { esc } from '../lib/dom.js';
 import { num, pct, today, yearMonth } from '../lib/format.js';
 import { PALETTE } from '../data/constants.js';
 import { totals, dues, isCredit } from '../data/finance.js';
-import { S, m, compact, itemsOf } from '../store.js';
+import { S, m, compact, itemsOf, allItems } from '../store.js';
 import { icon } from '../ui/icons.js';
 import { hero, lastFour } from './common.js';
 
@@ -26,14 +26,15 @@ function emptyOverview() {
     `<div class="sheet"><div class="w empty wide">
       <h2>Let's add your money</h2>
       <p style="margin:0">Add your cards, bank accounts and investments to see your net worth, what's due and where your money sits.</p>
-      <div class="acts"><button class="btn pri" data-add="card">Add a card</button><button class="btn" data-add="account">Add an account</button><button class="btn" data-add="invest">Add an investment</button></div>
+      <div class="acts"><button class="btn pri" data-act="link-bank">Link a bank or card</button><button class="btn" data-act="link-invest">Link investments</button></div>
+      <p class="note" style="margin:0">Or add them yourself: <button class="link" data-add="card">card</button> · <button class="link" data-add="account">account</button> · <button class="link" data-add="invest">investment</button></p>
       <p class="note">Want to look around first? <button class="link" data-act="sample">Load sample data</button></p>
     </div></div>`
   );
 }
 
 export function overviewView() {
-  const items = S.data.items;
+  const items = allItems();
   if (!items.length) return emptyOverview();
   const T = totals(items);
   const D = dues(items, today());

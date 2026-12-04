@@ -65,3 +65,28 @@ If `src/firebase-config.js` is left empty, the app falls back to saving data in 
 ## Moving existing data in
 
 Use *Copy backup* in your old copy of the app and *Restore* here after signing in.
+
+## Linking banks with Plaid (optional)
+
+People can link their bank, card and investment accounts so balances, card bills and holdings fill in on their own. This uses [Plaid](https://plaid.com), which covers banks in the US, Canada, the UK and much of Europe (not India).
+
+How it works:
+
+- The browser opens **Plaid Link**, where the person picks their bank and signs in there. Their bank password goes to Plaid, never to this app.
+- Small **Cloud Functions** in [`functions/`](functions/) hold the Plaid keys and every bank access token. Tokens live in `plaidItems/{itemId}`, which no browser can read.
+- The functions write the synced accounts to `linked/{uid}`, which only that user can read and nobody but the server can write. The app shows them next to the items added by hand, marked "Synced from …".
+- Linked accounts refresh every morning at 06:00 India time, and from **Settings > Refresh now**. If a bank needs the person to sign in again, a **Reconnect** banner appears.
+- Accounts in another currency than the one shown are left out of the totals, with a note saying so.
+
+### Setup
+
+1. **Plaid account:** sign up at <https://dashboard.plaid.com/signup>. Under *Developers > Keys*, copy the **client_id** and the **Sandbox secret**. Sandbox is free and uses test banks (user `user_good`, password `pass_good`).
+2. **Blaze plan:** Cloud Functions need Firebase's pay-as-you-go *Blaze* plan (*Firebase console > Upgrade*). A personal app normally stays inside the free allowance, but set a budget alert in Google Cloud Billing.
+3. **Store the keys as secrets** (they never go in the code):
+   ```sh
+   cd functions && npm install && cd ..
+   npx firebase-tools functions:secrets:set PLAID_CLIENT_ID
+   npx firebase-tools functions:secrets:set PLAID_SECRET
+   ```
+4. **Deploy:** `npm run deploy`. The first time, it asks for `PLAID_ENV` (keep `sandbox`) and `PLAID_COUNTRIES` (default `US,CA,GB`).
+5. **Real banks:** request Production access in the Plaid dashboard, set `PLAID_SECRET` to the production secret, and change `PLAID_ENV` to `production` in `functions/.env`. Plaid bills each linked bank per month in production.

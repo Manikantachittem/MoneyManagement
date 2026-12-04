@@ -6,6 +6,7 @@ import { editItem } from './ui/itemForm.js';
 import { openModal } from './ui/modal.js';
 import { toast } from './ui/toast.js';
 import { openSettings, openAddPicker } from './views/settings.js';
+import { linkBank, relinkBank, unlinkBank, refreshLinked } from './linking.js';
 
 function deleteItem(id) {
   const index = S.data.items.findIndex((i) => i.id === id);
@@ -16,6 +17,8 @@ function deleteItem(id) {
 }
 
 function togglePaid(id, month) {
+  const linked = S.linked.find((i) => i.id === id);
+  if (linked) return toggleLinkedPaid(linked, month);
   const item = S.data.items.find((i) => i.id === id);
   if (!item) return;
   const before = item.paidFor || '';
@@ -23,6 +26,20 @@ function togglePaid(id, month) {
   change();
   toast(item.paidFor ? `Marked ${item.name} paid` : 'Marked unpaid', () => {
     item.paidFor = before;
+  });
+}
+
+/** Linked cards aren't saved by the app, so remember "paid" for them in data.linkedPaid. */
+function toggleLinkedPaid(item, month) {
+  const map = (S.data.linkedPaid ||= {});
+  const had = Object.prototype.hasOwnProperty.call(map, item.id);
+  const before = map[item.id];
+  const current = had ? before : item.paidFor || '';
+  map[item.id] = current === month ? '' : month;
+  change();
+  toast(map[item.id] ? `Marked ${item.name} paid` : 'Marked unpaid', () => {
+    if (had) map[item.id] = before;
+    else delete map[item.id];
   });
 }
 
@@ -78,6 +95,9 @@ const ACTIONS = {
       S.data.items = before;
     });
   },
+  'link-bank': () => linkBank('bank'),
+  'link-invest': () => linkBank('invest'),
+  'refresh-linked': refreshLinked,
   copy: copyBackup,
   restore: restoreBackup,
   wipe: deleteAll,
@@ -95,6 +115,8 @@ export function initActions() {
       if (item) editItem(item.kind, item.id);
     } else if (d.del) deleteItem(d.del);
     else if (d.paid) togglePaid(d.paid, d.ym);
+    else if (d.relink) relinkBank(d.relink);
+    else if (d.unlink) unlinkBank(d.unlink);
     else if (ACTIONS[d.act]) ACTIONS[d.act]();
   });
 

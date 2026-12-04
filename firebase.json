@@ -1,9 +1,34 @@
 {
-  "firestore": { "rules": "firestore.rules" },
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
   "hosting": {
     "public": "dist",
-    "predeploy": ["npm run build"],
-    "ignore": ["**/.*", "**/*.map"],
-    "rewrites": [{ "source": "**", "destination": "/index.html" }]
-  }
+    "predeploy": [
+      "npm run build"
+    ],
+    "ignore": [
+      "**/.*",
+      "**/*.map"
+    ],
+    "rewrites": [
+      {
+        "source": "**",
+        "destination": "/index.html"
+      }
+    ]
+  },
+  "functions": [
+    {
+      "source": "functions",
+      "codebase": "default",
+      "runtime": "nodejs22",
+      "ignore": [
+        "node_modules",
+        ".git",
+        "*.local"
+      ]
+    }
+  ]
 }

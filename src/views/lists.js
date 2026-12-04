@@ -2,11 +2,20 @@ import { esc } from '../lib/dom.js';
 import { num, pct, today, parseDate, shortDate } from '../lib/format.js';
 import { KIND_NAME, CARD_GRADIENTS, DEFAULT_CARD_GRADIENT } from '../data/constants.js';
 import { totals, isCredit, nextDue } from '../data/finance.js';
-import { S, m, itemsOf } from '../store.js';
+import { S, m, itemsOf, allItems } from '../store.js';
 import { icon } from '../ui/icons.js';
 import { hero, lastFour } from './common.js';
 
-const actions = (i) => `<div class="acts"><button class="mini" data-edit="${esc(i.id)}">Edit</button><button class="mini del" data-del="${esc(i.id)}">Delete</button></div>`;
+const synced = (i) => {
+  const c = S.connections[i.itemId] || {};
+  const when = c.lastSync ? ' · updated ' + shortDate(new Date(c.lastSync)) : '';
+  const warn = c.status && c.status !== 'ok' ? ` <button class="link" data-relink="${esc(i.itemId)}">Reconnect</button>` : '';
+  return `<span class="sub">Synced from ${esc(i.institution || 'your bank')}${esc(when)}${warn}</span>`;
+};
+const actions = (i) =>
+  i.linked
+    ? `<div class="acts">${synced(i)}</div>`
+    : `<div class="acts"><button class="mini" data-edit="${esc(i.id)}">Edit</button><button class="mini del" data-del="${esc(i.id)}">Delete</button></div>`;
 const note = (i) => (i.note ? `<span class="sub">${esc(i.note)}</span>` : '');
 const plural = (count, word) => `${count} ${word}${count > 1 ? 's' : ''}`;
 
@@ -70,7 +79,7 @@ function investRow(i) {
 /** The Cards, Accounts or Investments page. */
 export function listView(kind) {
   const list = itemsOf(kind);
-  const T = totals(S.data.items);
+  const T = totals(allItems());
   const head = header(kind, T);
   if (!list.length) {
     return head + `<div class="sheet"><div class="w empty wide"><p style="margin:0">No ${KIND_NAME[kind]}s yet.</p><div class="acts"><button class="btn pri" data-add="${kind}">Add your first ${KIND_NAME[kind]}</button></div></div></div>`;

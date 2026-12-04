@@ -8,6 +8,16 @@ service cloud.firestore {
                          && request.auth.uid == userId
                          && request.auth.token.email_verified == true;
     }
+    // Accounts synced from linked banks by the Cloud Functions (functions/index.js).
+    // The owner can read them; only the server writes them.
+    match /linked/{userId} {
+      allow read: if request.auth != null
+                  && request.auth.uid == userId
+                  && request.auth.token.email_verified == true;
+      allow write: if false;
+    }
+    // plaidItems/{itemId} holds Plaid access tokens. It falls under the rule below,
+    // so no browser can ever read or write it; only the server can.
     // Everything else is closed.
     match /{document=**} {
       allow read, write: if false;

@@ -13,10 +13,12 @@ import {
   getIdToken,
   GoogleAuthProvider,
 } from 'firebase/auth';
-import { getFirestore, doc, getDoc, setDoc } from 'firebase/firestore';
+import { getFirestore, doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore';
+import { getFunctions, httpsCallable } from 'firebase/functions';
 
 let auth = null;
 let db = null;
+let functions = null;
 
 /** Start Firebase. Returns false when the config is missing. */
 export function initFirebase(config) {
@@ -24,6 +26,7 @@ export function initFirebase(config) {
   const app = initializeApp(config);
   auth = getAuth(app);
   db = getFirestore(app);
+  functions = getFunctions(app);
   return true;
 }
 
@@ -82,6 +85,24 @@ export function cloudBackend(user) {
       await setDoc(ref, { ...data, updatedAt: new Date().toISOString() });
     },
   };
+}
+
+/**
+ * Accounts synced from linked banks, kept by the server at linked/{uid}. Read-only for the app.
+ * Calls back with { items, connections } now and on every change; returns an unsubscribe function.
+ */
+export function watchLinked(user, callback) {
+  return onSnapshot(
+    doc(db, 'linked', user.uid),
+    (snap) => callback(snap.exists() ? snap.data() : {}),
+    (err) => console.error('Linked accounts:', err),
+  );
+}
+
+/** Call one of our Cloud Functions (see functions/index.js) and return its result. */
+export async function callFunction(name, data = {}) {
+  const res = await httpsCallable(functions, name)(data);
+  return res.data;
 }
 
 /** Friendly messages for Firebase auth error codes. */

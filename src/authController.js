@@ -7,6 +7,18 @@ import * as fb from './services/firebase.js';
 
 let lastVerificationSent = 0;
 
+let stopLinked = () => {};
+
+/** Keep S.linked up to date with the accounts the server syncs from linked banks. */
+function followLinked(user) {
+  stopLinked();
+  stopLinked = fb.watchLinked(user, (doc) => {
+    S.linked = Array.isArray(doc.items) ? doc.items.filter((i) => i && i.linked) : [];
+    S.connections = doc.connections && typeof doc.connections === 'object' ? doc.connections : {};
+    render();
+  });
+}
+
 async function loadUserData(user) {
   S.user = user;
   S.mode = 'loading';
@@ -20,6 +32,7 @@ async function loadUserData(user) {
     S.mode = 'cloud';
     S.banner = '';
     status('Saved');
+    followLinked(user);
   } catch (err) {
     console.error(err);
     S.loadMsg = "Couldn't load your data: " + (err.message || 'unknown error');
@@ -29,6 +42,10 @@ async function loadUserData(user) {
 
 function onUserChanged(user) {
   if (!user) {
+    stopLinked();
+    stopLinked = () => {};
+    S.linked = [];
+    S.connections = {};
     S.user = null;
     S.data = normalize(null);
     setBackend(null);
