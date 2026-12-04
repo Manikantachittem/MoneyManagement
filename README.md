@@ -84,9 +84,10 @@ How it works:
 2. **Blaze plan:** Cloud Functions need Firebase's pay-as-you-go *Blaze* plan (*Firebase console > Upgrade*). A personal app normally stays inside the free allowance, but set a budget alert in Google Cloud Billing.
 3. **Store the keys as secrets** (they never go in the code):
    ```sh
-   cd functions && npm install && cd ..
-   npx firebase-tools functions:secrets:set PLAID_CLIENT_ID
-   npx firebase-tools functions:secrets:set PLAID_SECRET
+   npm install
+   npx firebase login
+   npx firebase functions:secrets:set PLAID_CLIENT_ID    # then paste the client_id when it asks
+   npx firebase functions:secrets:set PLAID_SECRET       # then paste the secret when it asks
    ```
-4. **Deploy:** `npm run deploy`. The first time, it asks for `PLAID_ENV` (keep `sandbox`) and `PLAID_COUNTRIES` (default `US,CA,GB`).
+4. **Deploy:** `npm run deploy` (it installs the functions' packages, builds the app and deploys everything; the Firebase CLI comes with `npm install`, so no global install is needed). The first time, it asks for `PLAID_ENV` (keep `sandbox`) and `PLAID_COUNTRIES` (default `US,CA,GB`).
 5. **Real banks:** request Production access in the Plaid dashboard, set `PLAID_SECRET` to the production secret, and change `PLAID_ENV` to `production` in `functions/.env`. Plaid bills each linked bank per month in production.
