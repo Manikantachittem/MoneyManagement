@@ -40,5 +40,9 @@ function useBrowserStorage(message) {
   render();
 }
 
-if (initFirebase(firebaseConfig)) initAuth();
+// `npm run dev:local` runs everything on this computer (Firebase emulators + Plaid sandbox), on a demo project.
+const useEmulators = import.meta.env.VITE_EMULATORS === '1';
+const config = useEmulators ? { ...firebaseConfig, projectId: 'demo-mymoney', authDomain: 'demo-mymoney.firebaseapp.com' } : firebaseConfig;
+
+if (initFirebase(config, useEmulators)) initAuth();
 else useBrowserStorage('No database is set up yet (see src/firebase-config.js), so data is saved in this browser only.');

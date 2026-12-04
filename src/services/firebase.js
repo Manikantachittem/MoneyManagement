@@ -12,21 +12,27 @@ import {
   reload,
   getIdToken,
   GoogleAuthProvider,
+  connectAuthEmulator,
 } from 'firebase/auth';
-import { getFirestore, doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore';
-import { getFunctions, httpsCallable } from 'firebase/functions';
+import { getFirestore, doc, getDoc, setDoc, onSnapshot, connectFirestoreEmulator } from 'firebase/firestore';
+import { getFunctions, httpsCallable, connectFunctionsEmulator } from 'firebase/functions';
 
 let auth = null;
 let db = null;
 let functions = null;
 
-/** Start Firebase. Returns false when the config is missing. */
-export function initFirebase(config) {
+/** Start Firebase. Returns false when the config is missing. With emulators, everything stays on this computer. */
+export function initFirebase(config, emulators = false) {
   if (!config?.apiKey || !config?.projectId) return false;
   const app = initializeApp(config);
   auth = getAuth(app);
   db = getFirestore(app);
   functions = getFunctions(app);
+  if (emulators) {
+    connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+    connectFirestoreEmulator(db, '127.0.0.1', 8080);
+    connectFunctionsEmulator(functions, '127.0.0.1', 5001);
+  }
   return true;
 }
 

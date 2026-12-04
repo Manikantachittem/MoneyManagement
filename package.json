@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "deploy": "npm --prefix functions install && firebase deploy",
-    "firebase": "firebase"
+    "firebase": "firebase",
+    "dev:local": "npm --prefix functions install && firebase emulators:exec --project demo-mymoney --only auth,firestore,functions --ui \"vite --mode emulator\""
   },
   "dependencies": {
     "firebase": "^13.4.0"

@@ -78,7 +78,25 @@ How it works:
 - Linked accounts refresh every morning at 06:00 India time, and from **Settings > Refresh now**. If a bank needs the person to sign in again, a **Reconnect** banner appears.
 - Accounts in another currency than the one shown are left out of the totals, with a note saying so.
 
-### Setup
+### Try it on your computer first (free, no Blaze plan)
+
+`npm run dev:local` runs the whole thing on your computer: the app, sign-in, the database and the Plaid functions, all on Firebase's local emulators with a throwaway demo project. Nothing touches your real Firebase project, and linking uses Plaid's **Sandbox** test banks, so no real bank is involved.
+
+You need **Java 21 or newer** for the database emulator. Check with `java -version`; if it's missing, install the macOS `.pkg` from <https://adoptium.net> (Temurin 21).
+
+1. Get your Plaid **client_id** and **Sandbox secret** from <https://dashboard.plaid.com/developers/keys>.
+2. Copy `functions/.secret.local.example` to `functions/.secret.local` and put the two keys in it. That file is ignored by git.
+3. Run:
+   ```sh
+   npm install
+   npm run dev:local
+   ```
+4. Open <http://localhost:5173>. Sign in with **Continue with Google** and pick *Add new account* in the test pop-up (no real Google account is used). You can see the local data at <http://localhost:4000>.
+5. Click **Link a bank or card**, choose any bank, and sign in with user `user_good`, password `pass_good`. For investments, use **Link investments** with the same login.
+
+Stop it with Ctrl+C. Local data is wiped each time.
+
+### Setup for the live app
 
 1. **Plaid account:** sign up at <https://dashboard.plaid.com/signup>. Under *Developers > Keys*, copy the **client_id** and the **Sandbox secret**. Sandbox is free and uses test banks (user `user_good`, password `pass_good`).
 2. **Blaze plan:** Cloud Functions need Firebase's pay-as-you-go *Blaze* plan (*Firebase console > Upgrade*). A personal app normally stays inside the free allowance, but set a budget alert in Google Cloud Billing.
