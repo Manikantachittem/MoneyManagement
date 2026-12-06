@@ -11,13 +11,14 @@
  */
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
-import { onCall, HttpsError } from 'firebase-functions/v2/https';
+import { onCall, onRequest, HttpsError } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { defineSecret, defineString } from 'firebase-functions/params';
 import { logger } from 'firebase-functions';
 // plaid/legacy is the long-standing, documented API surface of the Plaid Node SDK.
 import { Configuration, PlaidApi, PlaidEnvironments, CountryCode, Products } from 'plaid/legacy';
 import { toItems, NEEDS_RELOGIN, NOT_SUPPORTED, plaidErrorCode } from './mapping.js';
+import { isFromPlaid } from './webhookVerify.js';
 
 initializeApp();
 const db = getFirestore();
@@ -25,11 +26,22 @@ const db = getFirestore();
 const PLAID_CLIENT_ID = defineSecret('PLAID_CLIENT_ID');
 const PLAID_SECRET = defineSecret('PLAID_SECRET');
 const PLAID_ENV = defineString('PLAID_ENV', { default: 'sandbox', description: 'sandbox or production' });
-const PLAID_COUNTRIES = defineString('PLAID_COUNTRIES', { default: 'US,CA,GB', description: 'Comma-separated country codes Plaid Link offers' });
+const PLAID_COUNTRIES = defineString('PLAID_COUNTRIES', { default: 'US', description: 'Comma-separated country codes Plaid Link offers' });
+const PLAID_WEBHOOK_URL = defineString('PLAID_WEBHOOK_URL', { default: '', description: 'Leave empty to use this project\'s plaidWebhook function' });
+const SYNC_TIME_ZONE = 'America/New_York';
 
 const secrets = [PLAID_CLIENT_ID, PLAID_SECRET];
 const MAX_LINKS_PER_USER = 10;
 const REFRESH_GAP_MS = 60_000;
+const WEBHOOK_SYNC_GAP_MS = 30_000;
+
+/** Where Plaid sends updates. Empty on the local emulators, since Plaid can't reach this computer. */
+function webhookUrl() {
+  if (PLAID_WEBHOOK_URL.value()) return PLAID_WEBHOOK_URL.value();
+  if (process.env.FUNCTIONS_EMULATOR === 'true') return '';
+  const project = process.env.GCLOUD_PROJECT || JSON.parse(process.env.FIREBASE_CONFIG || '{}').projectId;
+  return project ? `https://us-central1-${project}.cloudfunctions.net/plaidWebhook` : '';
+}
 
 let client = null;
 function plaid() {
@@ -88,6 +100,11 @@ async function syncItem(itemSnap) {
   try {
     const acc = (await api.accountsGet({ access_token: accessToken })).data;
     const enabled = new Set([...(acc.item.products || []), ...(acc.item.billed_products || [])]);
+    // Banks linked before webhooks existed (or after the URL changed) get pointed at the current one.
+    const hook = webhookUrl();
+    if (hook && acc.item.webhook !== hook) {
+      await api.itemWebhookUpdate({ access_token: accessToken, webhook: hook }).catch((err) => logger.warn('Webhook update failed', itemId, plaidErrorCode(err)));
+    }
     let holdings = [];
     let securities = [];
     let credit = [];
@@ -147,11 +164,14 @@ export const plaidLinkToken = onCall({ secrets }, async (request) => {
     req.access_token = (await ownItem(uid, itemId)).get('accessToken');
   } else if (purpose === 'invest') {
     req.products = [Products.Investments];
+    if (webhookUrl()) req.webhook = webhookUrl();
   } else {
     const count = (await db.collection('plaidItems').where('uid', '==', uid).count().get()).data().count;
     if (count >= MAX_LINKS_PER_USER) throw new HttpsError('resource-exhausted', `You can link up to ${MAX_LINKS_PER_USER} banks.`);
     req.products = [Products.Transactions];
-    req.optional_products = [Products.Liabilities];
+    // Fill in card bills and any investment accounts at the same bank when it offers them.
+    req.optional_products = [Products.Liabilities, Products.Investments];
+    if (webhookUrl()) req.webhook = webhookUrl();
   }
   try {
     const res = await plaid().linkTokenCreate(req);
@@ -215,6 +235,13 @@ export const plaidUnlink = onCall({ secrets }, async (request) => {
     // Already gone at Plaid is fine; anything else is logged but we still forget it locally.
     logger.warn('itemRemove failed', snap.id, plaidErrorCode(err) || err?.message);
   }
+  await forgetItem(snap);
+  return { ok: true };
+});
+
+/** Delete a bank's access token and its synced accounts. */
+async function forgetItem(snap) {
+  const uid = snap.get('uid');
   await snap.ref.delete();
   const ref = db.doc(`linked/${uid}`);
   await db.runTransaction(async (tx) => {
@@ -223,11 +250,10 @@ export const plaidUnlink = onCall({ secrets }, async (request) => {
     delete connections[snap.id];
     tx.set(ref, { items: (cur.items || []).filter((i) => i.itemId !== snap.id), connections, updatedAt: new Date().toISOString() });
   });
-  return { ok: true };
-});
+}
 
-/** Every morning (India time), refresh every linked bank for everyone. */
-export const plaidDailySync = onSchedule({ schedule: 'every day 06:00', timeZone: 'Asia/Kolkata', secrets, timeoutSeconds: 540 }, async () => {
+/** Every morning (US Eastern time), refresh every linked bank for everyone. */
+export const plaidDailySync = onSchedule({ schedule: 'every day 06:00', timeZone: SYNC_TIME_ZONE, secrets, timeoutSeconds: 540 }, async () => {
   const snaps = await db.collection('plaidItems').get();
   for (const snap of snaps.docs) {
     try {
@@ -237,4 +263,52 @@ export const plaidDailySync = onSchedule({ schedule: 'every day 06:00', timeZone
     }
   }
   logger.info(`Daily sync done for ${snaps.size} connections`);
+});
+
+// --- Webhooks ---------------------------------------------------------------
+// Plaid calls this when a bank has new balances, holdings or card details, or when a
+// connection breaks. We check Plaid's signature, then re-sync that one bank.
+
+const keyCache = new Map();
+
+async function plaidKey(kid) {
+  if (!keyCache.has(kid)) {
+    const res = await plaid().webhookVerificationKeyGet({ key_id: kid });
+    keyCache.set(kid, res.data.key);
+  }
+  return keyCache.get(kid);
+}
+
+/** Webhook types that mean "this bank has something new"; anything else for a known item also re-syncs. */
+const RESYNC = new Set(['TRANSACTIONS', 'HOLDINGS', 'INVESTMENTS_TRANSACTIONS', 'LIABILITIES', 'ITEM']);
+
+export const plaidWebhook = onRequest({ secrets, cors: false }, async (req, res) => {
+  if (req.method !== 'POST') return void res.status(405).send('POST only');
+  try {
+    if (!(await isFromPlaid(req.get('plaid-verification'), req.rawBody || Buffer.from(''), plaidKey))) {
+      logger.warn('Rejected a webhook that is not from Plaid');
+      return void res.status(401).send('Bad signature');
+    }
+  } catch (err) {
+    logger.error('Webhook check failed', plaidErrorCode(err) || err?.message);
+    return void res.status(500).send('Could not check signature');
+  }
+
+  const { webhook_type: type, webhook_code: code, item_id: itemId } = req.body || {};
+  logger.info('Plaid webhook', type, code, itemId);
+  // Answer quickly; Plaid retries on slow or failed responses.
+  if (!itemId || !RESYNC.has(type)) return void res.status(200).send('ignored');
+  const snap = await db.doc(`plaidItems/${itemId}`).get();
+  if (!snap.exists) return void res.status(200).send('unknown item');
+  if (type === 'ITEM' && code === 'USER_PERMISSION_REVOKED') {
+    // The person removed access at their bank or on my.plaid.com: forget it like Unlink does.
+    await forgetItem(snap);
+    return void res.status(200).send('removed');
+  }
+  const conn = (await db.doc(`linked/${snap.get('uid')}`).get()).get(`connections.${itemId}`);
+  if (conn?.lastSync && Date.now() - Date.parse(conn.lastSync) < WEBHOOK_SYNC_GAP_MS && type !== 'ITEM') {
+    return void res.status(200).send('recently synced');
+  }
+  await syncItem(snap);
+  res.status(200).send('ok');
 });
