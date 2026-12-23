@@ -1,0 +1,123 @@
+# Deploys the branch you pick to the environment you pick. Nothing deploys by itself.
+# Start it from GitHub: Actions > Deploy > Run workflow. Setup, once: README.md > Deploying
+name: Deploy
+run-name: Deploy ${{ github.ref_name }} to ${{ inputs.environment }}
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Where to deploy the branch picked above
+        type: choice
+        # Each one needs its Firebase project in .firebaserc, and access from scripts/setup-deploy.sh.
+        options: [dev, qa, production]
+        default: dev
+permissions:
+  contents: read
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      deployments: read
+    steps:
+      - name: Only main, and only code that was deployed to qa, may go to production
+        if: inputs.environment == 'production'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::Only main can be deployed to production. Merge $GITHUB_REF_NAME into main first."
+            exit 1
+          fi
+          # Compares the files, not the commit, so merging a branch that was on qa into main still counts.
+          files() { gh api "repos/$GITHUB_REPOSITORY/git/commits/$1" --jq .tree.sha; }
+          wanted=$(files "$GITHUB_SHA")
+          deployments=$(gh api "repos/$GITHUB_REPOSITORY/deployments?environment=qa&per_page=50" --jq '.[] | "\(.id) \(.sha)"')
+          while read -r id sha; do
+            if [ -n "$id" ] && [ "$(files "$sha")" = "$wanted" ] &&
+              [ "$(gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" --jq 'any(.[]; .state == "success")')" = true ]; then
+              echo "This code was deployed to qa from commit $sha."
+              exit 0
+            fi
+          done <<< "$deployments"
+          echo "::error::This version of main hasn't been deployed to qa. Deploy main to qa, check it there, then try again."
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Test
+        working-directory: reminders
+        run: npm ci --ignore-scripts && npm test
+      - name: Build
+        run: npm ci && npm run build
+
+  deploy:
+    name: Deploy to ${{ inputs.environment }}
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # One deploy at a time in each environment, and never stopped halfway.
+    concurrency: deploy-${{ inputs.environment }}
+    # Google checks this name, so a run can only reach the environment it was started for.
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ steps.target.outputs.url }}
+    permissions:
+      contents: read
+      id-token: write # Lets this job prove to Google which repository, branch and environment it runs for.
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Find the environment's Firebase project
+        id: target
+        run: |
+          project=$(jq -er --arg name "$ENVIRONMENT" '.projects[$name]' .firebaserc)
+          echo "PROJECT=$project" >> "$GITHUB_ENV"
+          echo "project=$project" >> "$GITHUB_OUTPUT"
+          echo "url=https://$project.web.app" >> "$GITHUB_OUTPUT"
+      - name: Install the tools
+        run: npm ci && npm install --global --ignore-scripts firebase-tools@15.38.1
+      # No stored key: Google gives this run a pass that expires within an hour.
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          project_id: ${{ steps.target.outputs.project }}
+          workload_identity_provider: projects/327779918178/locations/global/workloadIdentityPools/github/providers/moneymanagement
+          service_account: github-deploy@${{ steps.target.outputs.project }}.iam.gserviceaccount.com
+      - name: Connect the app to the test project
+        if: inputs.environment != 'production' # config.js already holds production's settings.
+        run: |
+          firebase apps:sdkconfig WEB --project "$PROJECT" --non-interactive --json |
+            jq -er '.result.sdkConfig | select(.projectId and .apiKey) | "window.MONEY_CONFIG = \(tojson);"' > config.js
+      - name: Build
+        run: |
+          npm run build
+          if ! grep -rqF "\"$PROJECT\"" dist/assets && ! grep -rqF "\`$PROJECT\`" dist/assets; then
+            echo "::error::The built app isn't connected to $PROJECT, so it was not published."
+            exit 1
+          fi
+      - name: Publish the site and database rules
+        run: firebase deploy --only hosting,firestore:rules --project "$PROJECT" --non-interactive --message "$GITHUB_REF_NAME $GITHUB_SHA"
+      - name: Check the published site
+        env:
+          SITE: ${{ steps.target.outputs.url }}
+        run: |
+          for _ in 1 2 3 4 5 6; do
+            if curl -fsS "$SITE/?v=$GITHUB_SHA" | cmp - dist/index.html; then
+              echo "$GITHUB_REF_NAME is on $ENVIRONMENT: $SITE" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::$SITE is not serving this build"
+          exit 1
