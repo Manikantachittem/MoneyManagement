@@ -3,6 +3,8 @@ import "./style.css";
 import {n,ym,ymd,pdate,isCredit,nextDue,daysTo,dues as duesOf} from "./dues.js";
 import {afterEdit,billMissing,needsBill,hasFigure,enterBill,lastBill} from "./bills.js";
 import {leastAmount,recordPayment,undoPayment} from "./pay.js";
+import {BANK_NAMES,DAYS,readAll,suggest,applyMail,newItem} from "./statements.js";
+import {gmailClient,loadGoogle,askGmail,fetchMails} from "./gmail.js";
 
 const firebase = window.firebase;
 
@@ -67,7 +69,7 @@ function vOverview(){const T=totals(),D=dues(),bills=billRows(),nm=who();
  const hold=state.items.filter(i=>(i.kind==='invest')||(i.kind==='account'&&i.type!=='Loan')).map(i=>({i,v:n(i.kind==='invest'?i.value:i.balance)})).filter(h=>h.v>0).sort((a,b)=>b.v-a.v).slice(0,5);
  const meter=(b,l)=>`<div class="mt"><i class="${b/l>.3?'hot':''}" style="width:${Math.min(100,b/l*100)}%"></i></div>`;
  return hero(greet,`<p class="lbl">Net worth</p><p class="big">${m(T.net,0)}</p>`,(T.cost?`<span class="chip">${gain>=0?'▲':'▼'} ${m(Math.abs(gain),0)} on investments (${pct(gain/T.cost)})</span>`:'')+`<div class="trio"><div><span>Cash and deposits</span><b>${m(T.cash,0)}</b></div><div><span>Investments</span><b>${m(T.inv,0)}</b></div><div><span>You owe</span><b>${m(T.debt,0)}</b></div></div>`)+`<div class="sheet">
- <div class="w"><h2>Coming up</h2>${bills}${D.length?D.slice(0,6).map(dueRow).join(''):bills?'':'<p class="note" style="margin:0">Add a payment due day to a credit card or loan and it shows up here.</p>'}${remindPrompt(D)}</div>
+ <div class="w"><h2>Coming up</h2>${bills}${bills?mailLink('Fill these in from Gmail'):''}${D.length?D.slice(0,6).map(dueRow).join(''):bills?'':'<p class="note" style="margin:0">Add a payment due day to a credit card or loan and it shows up here.</p>'}${remindPrompt(D)}</div>
  ${tot?`<div class="w"><h2>Where it sits <span class="sub">${esc(mk(tot))} in assets</span></h2><div class="donut"><div class="ring" role="img" aria-label="${esc(A.map(([k,v])=>k+' '+pct(v/tot)).join(', '))}" style="background:conic-gradient(${ring})"><i><b>${esc(mk(tot))}</b>assets</i></div><ul class="lg">${A.map(([k,v],x)=>`<li><s style="background:${PAL[x%PAL.length]}"></s>${esc(k)}<em>${pct(v/tot)}</em></li>`).join('')}</ul></div></div>`:''}
  ${cc.length?`<div class="w"><h2>Credit card use <a href="#cards">See cards</a></h2><div class="row"><div class="t"><b>All cards</b><span>${pct(bal/lim)} · ${m(bal,0)} of ${m(lim,0)}</span></div>${meter(bal,lim)}</div>${cc.map(c=>`<div class="row"><div class="t"><span>${esc(c.name)}${tail(c)}</span><span>${pct(n(c.balance)/n(c.limit))}</span></div>${meter(n(c.balance),n(c.limit))}</div>`).join('')}<p class="note">Bars turn red above 30% of the limit, a level many lenders watch.</p></div>`:''}
  ${hold.length?`<div class="w"><h2>Top holdings <a href="#investments">See all</a></h2>${hold.map(h=>`<div class="item">${ico(h.i.kind==='invest'?'chart':'bank',h.i.kind==='invest'?'p':'g')}<div class="grow"><b>${esc(h.i.name)}</b><span class="sub">${esc(h.i.type||'')}</span></div><div class="amt">${m(h.v,0)}</div></div>`).join('')}</div>`:''}
@@ -77,12 +79,12 @@ function vList(kind){const L=items(kind),T=totals(),t=today();
  const cfg={card:['Your cards','Owed on credit cards',T.cc],account:['Your accounts','Cash and deposits',T.cash],invest:['Your investments','Current value',T.inv]}[kind];
  const extra=kind==='account'&&T.loan?`<span class="chip">Loans owed ${m(T.loan,0)}</span>`:kind==='invest'&&T.cost?`<span class="chip">${T.inv>=T.cost?'▲':'▼'} ${m(Math.abs(T.inv-T.cost),0)} on ${m(T.cost,0)} invested</span>`:'';
  const head=hero(cfg[0],`<p class="lbl">${cfg[1]}</p><p class="big">${m(cfg[2],0)}</p>`,extra);
- if(!L.length)return head+`<div class="sheet"><div class="w empty wide"><p style="margin:0">No ${NAME[kind]}s yet.</p><div class="acts"><button class="btn pri" data-add="${kind}">Add your first ${NAME[kind]}</button></div></div></div>`;
+ if(!L.length)return head+`<div class="sheet"><div class="w empty wide"><p style="margin:0">No ${NAME[kind]}s yet.</p><div class="acts"><button class="btn pri" data-add="${kind}">Add your first ${NAME[kind]}</button></div>${kind==='invest'?'':mailLink('Or fill them in from Gmail')}</div></div>`;
  const act=i=>`<div class="acts">${isCredit(i)?`<button class="mini" data-bill="${esc(i.id)}">${needsBill(i,t)?'Enter bill':'Update bill'}</button>`:''}<button class="mini" data-edit="${esc(i.id)}">Edit</button><button class="mini del" data-del="${esc(i.id)}">Delete</button></div>`;
  const nt=i=>i.note?`<span class="sub">${esc(i.note)}</span>`:'';
- if(kind==='card')return head+`<div class="sheet"><div class="w wide"><h2>${L.length} card${L.length>1?'s':''}<button class="pill" data-add="card">+ Add card</button></h2><div class="cards">${L.map(i=>{const c=isCredit(i),day=parseInt(i.dueDay),lim=n(i.limit),b=n(i.balance);
+ if(kind==='card')return head+`<div class="sheet"><div class="w wide"><h2>${L.length} card${L.length>1?'s':''}<button class="pill" data-add="card">+ Add card</button></h2>${mailLink('Fill in balances from Gmail')}<div class="cards">${L.map(i=>{const c=isCredit(i),day=parseInt(i.dueDay),lim=n(i.limit),b=n(i.balance);
   return `<div class="cardwrap"><div class="cc" style="background:${GRAD[i.network]||'linear-gradient(135deg,#4f46e5,#7c3aed)'}"><div class="top"><span>${esc(i.issuer||i.name)}</span><span>${esc((i.network||'').toUpperCase())}</span></div><div class="chp"></div><div class="num">•••• ${esc(i.last4||'····')}</div><div class="bt"><div><span>${esc(i.name)}</span>${c?`<b>${hasFigure(i.balance)?m(b)+' owed':'No bill entered yet'}</b>`:'<b>Debit card</b>'}</div>${c&&day?`<div style="text-align:right"><span>Due</span><b>${esc(fdate(nextDue(day,t)))}</b></div>`:''}</div>${c&&lim?`<div><div class="ut"><i style="width:${Math.min(100,b/lim*100)}%"></i></div><span style="font-size:12px;opacity:.85">${pct(b/lim)} of ${m(lim,0)} limit used</span></div>`:''}</div>${nt(i)}${act(i)}</div>`}).join('')}</div></div></div>`;
- if(kind==='account')return head+`<div class="sheet"><div class="w wide"><h2>${L.length} account${L.length>1?'s':''}<button class="pill" data-add="account">+ Add account</button></h2>${L.map(i=>{const ln=i.type==='Loan',md=pdate(i.matures);
+ if(kind==='account')return head+`<div class="sheet"><div class="w wide"><h2>${L.length} account${L.length>1?'s':''}<button class="pill" data-add="account">+ Add account</button></h2>${mailLink('Fill in balances from Gmail')}${L.map(i=>{const ln=i.type==='Loan',md=pdate(i.matures);
   return `<div class="item" style="flex-wrap:wrap">${ico(ln?'loan':'bank',ln?'r':'g')}<div class="grow"><b>${esc(i.name)}</b><span class="sub">${esc([i.type||'Savings',i.bank].filter(Boolean).join(' · '))}${tail(i)}${i.rate!==''&&i.rate!=null?' · '+esc(n(i.rate))+'%':''}${md?' · matures '+esc(fdate(md)):''}${ln&&n(i.minDue)?' · '+m(n(i.minDue))+'/month':''}</span>${nt(i)}</div><div class="amt" style="color:${ln?'var(--neg)':'inherit'}">${ln?'−':''}${m(n(i.balance))}</div><div style="flex-basis:100%">${act(i)}</div></div>`}).join('')}</div></div>`;
  return head+`<div class="sheet"><div class="w wide"><h2>${L.length} holding${L.length>1?'s':''}<button class="pill" data-add="invest">+ Add investment</button></h2>${L.map(i=>{const g=n(i.value)-n(i.invested),inv=n(i.invested);
   return `<div class="item" style="flex-wrap:wrap">${ico('chart','p')}<div class="grow"><b>${esc(i.name)}</b><span class="sub">${esc([i.type||'Other',i.platform].filter(Boolean).join(' · '))}${i.units?' · '+esc(n(i.units))+' units':''} · ${m(inv)} invested</span>${nt(i)}</div><div class="amt">${m(n(i.value))}${inv?`<br><span class="gain ${g<0?'dn':'up'}">${g>=0?'+':''}${pct(g/inv)}</span>`:''}</div><div style="flex-basis:100%">${act(i)}</div></div>`}).join('')}
@@ -115,7 +117,7 @@ function openSettings(){const local=mode!=='sb';
  $('#ff').classList.add('one')}
 $('#me').onclick=openSettings;
 $('#ff').addEventListener('change',e=>{if(e.target.id==='cur2'){state.currency=e.target.value;change()}});
-$('#plus').onclick=()=>{modal('Add new',`<div class="pick w2"><button type="button" data-add="card">${ico('card','r')}<span><b>Card</b><span class="sub">Credit or debit card</span></span></button><button type="button" data-add="account">${ico('bank','g')}<span><b>Account</b><span class="sub">Savings, current, deposit, wallet or loan</span></span></button><button type="button" data-add="invest">${ico('chart','p')}<span><b>Investment</b><span class="sub">Stocks, funds, gold, crypto and more</span></span></button></div>`,'',null);$('#ff').classList.add('one')};
+$('#plus').onclick=()=>{modal('Add new',`<div class="pick w2"><button type="button" data-add="card">${ico('card','r')}<span><b>Card</b><span class="sub">Credit or debit card</span></span></button><button type="button" data-add="account">${ico('bank','g')}<span><b>Account</b><span class="sub">Savings, current, deposit, wallet or loan</span></span></button><button type="button" data-add="invest">${ico('chart','p')}<span><b>Investment</b><span class="sub">Stocks, funds, gold, crypto and more</span></span></button>${hasMail()?`<button type="button" data-act="gmail">${ico('mail','p')}<span><b>From Gmail</b><span class="sub">Read balances from your bank's emails</span></span></button>`:''}</div>`,'',null);$('#ff').classList.add('one')};
 
 const st=t=>{$('#st').textContent=t};
 function showOffline(){const o=$('#offline');o.hidden=navigator.onLine;document.body.classList.toggle('off',!navigator.onLine);
@@ -173,6 +175,38 @@ function billForm(it){const d=lastBill(it,today()),c=hasFigure,fresh=needsBill(i
   if(n(q)>n(b))return 'The minimum due is more than the balance. Check both amounts.';
   swap(enterBill(it,n(b),n(q),today()));change();toast('Bill saved for '+it.name+(n(b)>0&&n(q)===0?'. No minimum due, so no payment reminders for it':''),()=>swap(it))})}
 
+// Filling in balances from Gmail. Offered only where a Google client ID is set up (src/gmail.js) and someone is signed in.
+const hasMail=()=>mode==='sb'&&!!gmailClient(CFG);
+const mailLink=t=>hasMail()?`<p class="note" style="margin:0 0 10px"><button type="button" class="link" data-act="gmail">${t}</button></p>`:'';
+function gmailForm(){
+ modal('Fill in balances from Gmail',`<div class="set w2" id="gm"><p>Google will ask if this app may read your Gmail. That permission covers all your email, but the app:</p><ul class="gl"><li>looks only for statement and balance emails from the last ${DAYS} days</li><li>reads them here in your browser. The emails are never stored or sent to us</li><li>shows you the amounts it found, and saves only what you confirm</li></ul>
+ <p class="note">It checks emails from ${esc(BANK_NAMES.join(', '))}. Many banks leave the amounts out of their emails, so some cards may still need to be entered by hand.</p>
+ <button type="button" class="btn pri full" data-act="gmailgo" disabled>Connect Gmail</button><p class="note" id="gmst" role="status"></p>
+ <p class="note">You can remove the app's access at any time in <a class="link" href="https://myaccount.google.com/connections" target="_blank" rel="noopener">your Google Account</a>.</p></div>`,'',null);
+ $('#ff').classList.add('one');
+ const go=$('#ff [data-act=gmailgo]');loadGoogle().then(()=>{go.disabled=false},x=>{if(go.isConnected)$('#gmst').textContent=x.message})}
+async function readGmail(go){const box=$('#gm'),uid=sbUser&&sbUser.uid,here=()=>box.isConnected&&$('#ov').classList.contains('on')&&sbUser&&sbUser.uid===uid,say=t=>{if(here())$('#gmst').textContent=t};
+ go.disabled=true;say('Waiting for Google…');
+ try{const token=await askGmail(gmailClient(CFG));say('Reading your bank emails…');const got=readAll(await fetchMails(token));if(here())gmailResults(got)}
+ catch(x){if(!x.shown)console.error(x);say(x.shown?x.message:'Something went wrong while reading your emails. Nothing was saved.');go.disabled=false}}
+const WHY={done:'Already entered.',paid:"You've marked this payment paid, so your balance may be newer.",older:'Your saved balance may be newer than this email.',choose:'Choose which one this belongs to.'};
+const UNREAD={link:'the email has no amounts',attachment:'the amounts are in an attachment',unproven:"couldn't confirm the bank sent it"};
+function gmailResults({found,unread}){const t=today(),usd=state.currency==='USD',d=s=>esc(fdate(pdate(s)));
+ const rows=found.map(x=>({x,...suggest(state.items,x,t)}));
+ const row=({x,targets,to,why},k)=>{const c=x.kind==='card',now=targets.length===1&&to!=='new'?targets[0]:null,usds=v=>esc(new Intl.NumberFormat(undefined,{style:'currency',currency:'USD'}).format(v));
+  return `<div class="gr"><div class="t"><b>${esc(x.bank)} ··${esc(x.last4)}</b><b>${usds(x.balance)}</b></div><span class="sub">${c?`${usds(x.minDue)} minimum${x.due?' · due '+d(x.due):''} · ${x.closed?'statement of '+d(x.closed):'emailed '+d(x.date)}`:`Available balance on ${d(x.date)}`}</span>${now&&hasFigure(now.balance)?`<span class="sub">Saved now: ${m(n(now.balance))}</span>`:''}${why?`<span class="sub">${WHY[why]}</span>`:''}
+  <label>Save to<select name="to${k}"><option value="">Don't save</option>${targets.map(i=>`<option value="${esc(i.id)}"${i.id===to?' selected':''}>${esc(i.name)}${tail(i)}</option>`).join('')}${why==='choose'||to==='new'||!targets.some(i=>i.last4===x.last4)?`<option value="new"${to==='new'?' selected':''}>Add as a new ${c?'card':'account'}</option>`:''}</select></label></div>`};
+ const none=unread.length?`<div><b>Not read, enter these by hand</b><ul class="gl">${unread.map(x=>`<li>${esc(x.bank)}${x.last4?' ··'+esc(x.last4):''}, ${d(x.date)}: ${UNREAD[x.unread]}</li>`).join('')}</ul></div>`:'';
+ modal(found.length?'Check before saving':'No balances found',`<div class="set">${found.length?usd?`<p class="note">These are the amounts on the day of each email. Payments and purchases since then aren't included.</p>`:`<p>These amounts are in US dollars, but your app shows ${esc(state.currency)}. Change the currency in Settings to USD to save them.</p>`:`<p>${unread.length?'Your banks sent statements, but none of them could be read.':`There are no statement or balance emails from the supported banks in the last ${DAYS} days of this Gmail account.`}</p>`}${rows.map(row).join('')}${none}</div>`,found.length&&usd?'Save':'Done',!found.length||!usd?()=>{}:fd=>{
+  const old=state.items,picked=rows.map(({x,targets},k)=>({x,to:String(fd.get('to'+k)||''),targets})).filter(p=>p.to==='new'||p.targets.some(i=>i.id===p.to));
+  const used=picked.map(p=>p.to).filter(v=>v!=='new');
+  if(!picked.length)return 'Nothing is chosen to save.';
+  if(new Set(used).size<used.length)return 'Two emails are set to save to the same place. Change one of them.';
+  let count=0;for(const {x,to} of picked){const it=to==='new'?newItem(x,uid()):state.items.find(i=>i.id===to);if(!it)continue;
+   const o=applyMail(it,x,t);if(to==='new')state.items=[...state.items,o];else swap(o);count++}
+  change();toast('Saved '+count+' balance'+(count===1?'':'s')+' from Gmail',()=>{state.items=old})});
+ $('#ff').classList.add('one')}
+
 const swap=o=>{state.items=state.items.map(i=>i.id===o.id?o:i)};
 // Asks what was paid: the minimum due (or a loan's monthly payment), or another amount. The new balance and minimum are worked out from it.
 function payForm(it,month){const c=isCredit(it),least=leastAmount(it,month),q=s=>$('#ff').querySelector(s);
@@ -209,6 +243,8 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
  else if(d.bill){const it=state.items.find(i=>i.id===d.bill);if(it)billForm(it)}
  else if(d.del){const ix=state.items.findIndex(i=>i.id===d.del);if(ix<0)return;const [it]=state.items.splice(ix,1);change();toast('Deleted '+it.name,()=>state.items.splice(ix,0,it))}
  else if(d.paid){const it=state.items.find(i=>i.id===d.paid);if(!it)return;if(it.paidFor===d.ym){swap(undoPayment(it,d.ym));change();toast('Marked unpaid',()=>swap(it))}else payForm(it,d.ym)}
+ else if(d.act==='gmail')gmailForm();
+ else if(d.act==='gmailgo')readGmail(b);
  else if(d.act==='sample'){state.items.push(...sampleData());change()}
  else if(d.act==='unsample'){const old=state.items;state.items=old.filter(i=>!i.sample);change();toast('Sample data removed',()=>{state.items=old})}
  else if(d.act==='copy'){const txt=JSON.stringify(state);const show=()=>modal('Your backup','<p>Select all of this text and copy it somewhere safe.</p><label class="w2">Backup<textarea readonly>'+esc(txt)+'</textarea></label>','Done',()=>{});
