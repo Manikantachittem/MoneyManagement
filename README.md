@@ -46,8 +46,8 @@ Nothing deploys by itself. You start it on GitHub and pick a branch and an envir
 
 | Environment | Address | Data |
 | --- | --- | --- |
-| `dev` | <https://moneymanagement-233c1-dev.web.app> | Its own test logins and database |
-| `qa` | <https://moneymanagement-233c1-qa.web.app> | Its own test logins and database |
+| `dev` | <https://affable-tangent-466122-f1.web.app> | Its own test logins and database |
+| `qa` | <https://bubbly-sentinel-467818-e6.web.app> | Its own test logins and database |
 | `production` | <https://moneymanagement-233c1.web.app> | Real users |
 
 1. Open the [Deploy workflow](https://github.com/Manikantachittem/moneymanagement/actions/workflows/deploy.yml) and click *Run workflow*.

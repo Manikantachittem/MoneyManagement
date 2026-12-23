@@ -2,7 +2,7 @@
   "projects": {
     "default": "moneymanagement-233c1",
     "production": "moneymanagement-233c1",
-    "qa": "moneymanagement-233c1-qa",
-    "dev": "moneymanagement-233c1-dev"
+    "qa": "bubbly-sentinel-467818-e6",
+    "dev": "affable-tangent-466122-f1"
   }
 }
