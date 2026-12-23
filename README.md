@@ -6,6 +6,7 @@ A private, single-page tracker for credit and debit cards, bank accounts, loans 
 - Upcoming card and loan due dates with "mark paid", which asks what you paid and updates the balance and minimum due
 - Daily payment reminders by email and phone notification, from 5 days before the due date (setup: [`reminders/README.md`](reminders/README.md))
 - Emails when a card's new bill comes out, until its balance and minimum due are entered
+- Fill in card bills and account balances from bank emails in Gmail (optional, setup: [below](#filling-in-balances-from-gmail))
 - Credit utilisation per card
 - Investment gain/loss
 - Backup and restore as JSON text
@@ -74,6 +75,21 @@ Each run tests and builds the app first, and publishes the site and `firestore.r
 - Change the database rules in `firestore.rules`, not in the Firebase console. The next deploy replaces whatever is in the console.
 - To undo a deploy, use *Hosting > Release history > Roll back* in the Firebase console. That restores the site, not the rules.
 - To add an environment, add it to `options` in `.github/workflows/deploy.yml`, and its project to `.firebaserc`, and run `scripts/setup-deploy.sh` again.
+
+## Filling in balances from Gmail
+
+People can connect their Gmail, and the app fills in card balances, minimums and due dates from bank statement emails, and account balances from balance alerts. It asks for read-only access and looks only for those emails from the banks listed in `src/statements.js`. The emails are read in the browser and never stored or sent to a server. Only the amounts the person confirms are saved, in the same way as entering a bill by hand.
+
+An email is used only if Gmail confirms that the bank sent it (DMARC). Many banks leave the amounts out of their emails. Those statements are listed so the person can enter them by hand.
+
+The option is hidden until a site has a Google client ID. `dev`, `qa` and `production` are separate Google projects, so do this once for each:
+
+1. Turn on the [Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com) in the project.
+2. Under [Google Auth Platform > Clients](https://console.cloud.google.com/auth/clients), create a client of type *Web application*. Under *Authorized JavaScript origins*, add `https://<project-id>.web.app`.
+3. Put its client ID next to the project in `src/gmail.js`. It is public by design. The client secret isn't needed, so don't add it anywhere.
+4. If [Audience](https://console.cloud.google.com/auth/audience) says *Testing*, add each tester under *Test users*.
+
+Until Google has verified the app, people see a "Google hasn't verified this app" page, and [at most 100 people](https://support.google.com/cloud/answer/15549945) can ever connect Gmail in that project. Reading Gmail is a [restricted permission](https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification), so opening it to everyone takes a privacy policy, a demo video and Google's review, and may take a yearly security assessment.
 
 ## Use it as an app on your iPhone
 

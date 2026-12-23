@@ -139,6 +139,8 @@ textarea{min-height:170px;font:13px/1.4 ui-monospace,monospace}
 .pick button{display:flex;gap:14px;align-items:center;text-align:left;border:1px solid var(--line);background:var(--card);border-radius:16px;padding:14px;cursor:pointer;color:var(--ink);min-height:64px}
 .pick b{display:block;font-size:16px}
 .set{display:grid;gap:16px}
+.gl{margin:0;padding-left:20px;font-size:14px;color:var(--mute);display:grid;gap:6px}
+.gr{border:1px solid var(--line);border-radius:16px;padding:14px;display:grid;gap:4px}.gr .t{display:flex;justify-content:space-between;gap:12px}.gr label{margin-top:8px}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#e7e9f5;color:#0a0f1e;padding:6px 6px 6px 16px;border-radius:14px;display:none;gap:8px;align-items:center;z-index:30;max-width:calc(100% - 32px);font-size:14px;font-weight:600}
 #toast.on{display:flex}
 #toast button{background:none;color:inherit;border:0;text-decoration:underline;font-weight:800;min-height:40px;padding:0 10px;cursor:pointer}
