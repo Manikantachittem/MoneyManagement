@@ -40,6 +40,40 @@ It stores only the last 4 digits of any card or account and refuses anything tha
 
 If `config.js` is left empty, the app falls back to saving data in the browser's localStorage.
 
+## Deploying
+
+Nothing deploys by itself. You start it on GitHub and pick a branch and an environment:
+
+| Environment | Address | Data |
+| --- | --- | --- |
+| `dev` | <https://moneymanagement-233c1-dev.web.app> | Its own test logins and database |
+| `qa` | <https://moneymanagement-233c1-qa.web.app> | Its own test logins and database |
+| `production` | <https://moneymanagement-233c1.web.app> | Real users |
+
+1. Open the [Deploy workflow](https://github.com/Manikantachittem/moneymanagement/actions/workflows/deploy.yml) and click *Run workflow*.
+2. Pick the branch and the environment, then click the green *Run workflow* button.
+3. Try new work on `dev`. Deploy it to `qa` for the final check, merge it into `main`, then deploy `main` to `production`.
+
+Each run tests and builds the app first, and publishes the site and `firestore.rules` only if that passes. Production takes only `main`, and only code that was deployed to `qa`. If `main` has anything `qa` didn't, deploy `main` to `qa` and check it there first.
+
+### Setup (once)
+
+1. **Merge this into `main`.** GitHub shows the *Run workflow* button only for workflows on `main`, and a branch can be deployed once it contains this workflow too.
+2. **Create the test projects and let GitHub deploy.** Open [Google Cloud Shell](https://shell.cloud.google.com/?project=moneymanagement-233c1) with the Google account that owns the Firebase project, paste this, and click *Authorize* if asked:
+   ```sh
+   git clone https://github.com/Manikantachittem/moneymanagement && bash moneymanagement/scripts/setup-deploy.sh
+   ```
+   There is no key or GitHub secret to create.
+3. **Turn on sign-in** for `dev` and `qa` with the links it prints at the end.
+
+### Good to know
+
+- Create new test accounts on `dev` and `qa`. Accounts from the real site don't exist there.
+- Payment reminders run only for production. On `dev` and `qa` the app says the reminder job isn't set up.
+- Change the database rules in `firestore.rules`, not in the Firebase console. The next deploy replaces whatever is in the console.
+- To undo a deploy, use *Hosting > Release history > Roll back* in the Firebase console. That restores the site, not the rules.
+- To add an environment, add it to `options` in `.github/workflows/deploy.yml` and to `.firebaserc`, add its project to `TEST_PROJECTS` in `scripts/setup-deploy.sh`, and run that script again. The project's name must end in `-` and the environment's name.
+
 ## Use it as an app on your iPhone
 
 The hosted site is also an installable app, so there is no separate build and no App Store account to set up. It uses the same login and the same data.
