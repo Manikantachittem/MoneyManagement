@@ -1,0 +1,237 @@
+import "../config.js";
+import "./style.css";
+
+const firebase = window.firebase;
+
+{
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const CURS=['USD','EUR','GBP','INR','CAD','AUD','SGD','AED','JPY','CHF','NZD','ZAR','HKD','SEK'];
+const REG={US:'USD',GB:'GBP',IN:'INR',CA:'CAD',AU:'AUD',SG:'SGD',AE:'AED',JP:'JPY',CH:'CHF',NZ:'NZD',ZA:'ZAR',HK:'HKD',SE:'SEK',DE:'EUR',FR:'EUR',ES:'EUR',IT:'EUR',NL:'EUR',IE:'EUR',BE:'EUR',AT:'EUR',PT:'EUR',FI:'EUR'};
+const guessCur=()=>REG[((navigator.language||'').split('-')[1]||'').toUpperCase()]||'USD';
+const PAL0=['#1d2bd8','#0e9f8a','#d97706','#7c5cff','#e0457b','#0ea5e9','#65a30d','#a16207','#64748b','#c2410c'];
+const LK='my-money-v1';
+let state={currency:guessCur(),items:[]},ref=null,mode='loading',banner='',loadMsg='',ver=0,savedVer=0,saving=false,tmr=null,undoFn=null,toastT=null,onSave=null;
+const uid=()=>Math.random().toString(36).slice(2,9)+Date.now().toString(36);
+const n=v=>{const x=parseFloat(v);return isFinite(x)?x:0};
+const money=(v,d)=>{d=d??(Math.abs(v-Math.round(v))<.005?0:2);try{return new Intl.NumberFormat(undefined,{style:'currency',currency:state.currency,minimumFractionDigits:d,maximumFractionDigits:d}).format(v)}catch(e){return v.toFixed(d)}};
+const m=(v,d)=>esc(money(v,d));
+const pct=x=>(isFinite(x)?Math.round(x*1000)/10:0)+'%';
+const today=()=>{const d=new Date();d.setHours(0,0,0,0);return d};
+const ym=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
+const ymd=d=>ym(d)+'-'+String(d.getDate()).padStart(2,'0');
+const pdate=s=>{const [y,mo,d]=String(s).split('-').map(Number);return y&&mo&&d?new Date(y,mo-1,d):null};
+const fdate=d=>d.toLocaleDateString(undefined,{day:'numeric',month:'short',year:d.getFullYear()===new Date().getFullYear()?undefined:'numeric'});
+const items=k=>state.items.filter(i=>i.kind===k);
+const isCredit=i=>i.kind==='card'&&i.type!=='Debit';
+const TYPES={card:['Credit','Debit'],account:['Savings','Checking / current','Fixed deposit','Wallet','Loan'],invest:['Stocks','Mutual funds','ETFs','Bonds','Retirement','Crypto','Gold','Real estate','Other']};
+const F={
+ card:[{k:'name',l:'Card name',req:1,w:1,ph:'e.g. Travel rewards'},{k:'issuer',l:'Bank or issuer'},{k:'type',l:'Type',opt:TYPES.card},{k:'network',l:'Network',opt:['Visa','Mastercard','RuPay','Amex','Discover','Other']},{k:'last4',l:'Last 4 digits only',t:'last4'},{k:'limit',l:'Credit limit',t:'money',if:'type=Credit'},{k:'balance',l:'Amount owed now',t:'money',if:'type=Credit'},{k:'minDue',l:'Minimum due',t:'money',if:'type=Credit'},{k:'dueDay',l:'Payment due day (1 to 31)',t:'day',if:'type=Credit'},{k:'note',l:'Note',w:1}],
+ account:[{k:'name',l:'Account name',req:1,w:1,ph:'e.g. Main savings'},{k:'bank',l:'Bank'},{k:'type',l:'Type',opt:TYPES.account},{k:'last4',l:'Account last 4 digits',t:'last4'},{k:'balance',l:'Balance (amount owed for a loan)',t:'money'},{k:'rate',l:'Interest rate %',t:'num'},{k:'matures',l:'Matures on',t:'date',if:'type=Fixed deposit'},{k:'minDue',l:'Monthly payment',t:'money',if:'type=Loan'},{k:'dueDay',l:'Payment due day (1 to 31)',t:'day',if:'type=Loan'},{k:'note',l:'Note',w:1}],
+ invest:[{k:'name',l:'Holding',req:1,w:1,ph:'e.g. Global index fund'},{k:'type',l:'Type',opt:TYPES.invest},{k:'platform',l:'Platform or broker'},{k:'invested',l:'Amount invested',t:'money'},{k:'value',l:'Current value',t:'money'},{k:'units',l:'Units or quantity',t:'num'},{k:'note',l:'Note',w:1}]};
+const NAME={card:'card',account:'account',invest:'investment'};
+
+function totals(){let cash=0,inv=0,cost=0,cc=0,loan=0;const al={};const add=(k,v)=>{if(v>0)al[k]=(al[k]||0)+v};
+ for(const i of state.items){
+  if(isCredit(i))cc+=n(i.balance);
+  if(i.kind==='account'){if(i.type==='Loan')loan+=n(i.balance);else{cash+=n(i.balance);add(i.type==='Fixed deposit'?'Fixed deposits':'Cash',n(i.balance))}}
+  if(i.kind==='invest'){inv+=n(i.value);cost+=n(i.invested);add(i.type||'Other',n(i.value))}}
+ return{cash,inv,cost,cc,loan,debt:cc+loan,net:cash+inv-cc-loan,al}}
+function nextDue(day,t){const mk=(y,mo)=>new Date(y,mo,Math.min(day,new Date(y,mo+1,0).getDate()));let d=mk(t.getFullYear(),t.getMonth());if(d<t)d=mk(t.getFullYear(),t.getMonth()+1);return d}
+function dues(){const t=today(),out=[];
+ for(const i of state.items){const day=parseInt(i.dueDay);
+  if(day>=1&&day<=31&&((isCredit(i)&&n(i.balance)>0)||(i.kind==='account'&&i.type==='Loan'))){const d=nextDue(day,t);out.push({i,d,paid:i.paidFor===ym(d),amt:isCredit(i)?(n(i.minDue)||n(i.balance)):n(i.minDue),what:isCredit(i)?'Card payment':'Loan payment'})}
+  if(i.kind==='account'&&i.type==='Fixed deposit'){const d=pdate(i.matures);if(d&&d>=t&&(d-t)/864e5<=90)out.push({i,d,info:1,amt:n(i.balance),what:'Deposit matures'})}}
+ return out.sort((a,b)=>(a.paid?1:0)-(b.paid?1:0)||a.d-b.d)}
+const tail=i=>i.last4?' ··'+esc(i.last4):'';
+
+const PAL=['#6366f1','#22d3ee','#34d399','#f59e0b','#f472b6','#facc15','#a78bfa','#fb923c','#94a3b8','#2dd4bf'];
+const mk=v=>{try{return new Intl.NumberFormat(undefined,{style:'currency',currency:state.currency,notation:'compact',maximumFractionDigits:1}).format(v)}catch(e){return money(v,0)}};
+const ico=(id,c)=>`<span class="ic ${c}"><svg><use href="#i-${id}"/></svg></span>`;
+const hello=()=>{const h=new Date().getHours();return h<12?'Good morning':h<17?'Good afternoon':'Good evening'};
+function who(){try{if(!sbUser)return '';return (sbUser.displayName||'').trim().split(/\s+/)[0]||''}catch(e){return ''}}
+function initial(){try{if(!sbUser)return 'M';return ((sbUser.displayName||sbUser.email||'M').trim()[0]||'M').toUpperCase()}catch(e){return 'M'}}
+const GRAD={Visa:'linear-gradient(135deg,#0ea5e9,#6366f1)',Mastercard:'linear-gradient(135deg,#1e293b,#475569)',Amex:'linear-gradient(135deg,#0f766e,#22d3ee)',RuPay:'linear-gradient(135deg,#ea580c,#7c3aed)',Discover:'linear-gradient(135deg,#b45309,#f59e0b)'};
+
+function dueRow(x){const dl=Math.round((x.d-today())/864e5);const when=x.paid?'Paid':dl===0?'due today':dl===1?'due tomorrow':'in '+dl+' days';
+ return `<div class="bill ${x.paid?'paid':''}"><div class="dd ${!x.paid&&!x.info&&dl<=5?'hot':''}">${x.d.getDate()}<small>${esc(x.d.toLocaleDateString(undefined,{month:'short'}))}</small></div><div class="grow"><b>${esc(x.i.name)}</b><span class="sub">${esc(x.what)}${x.i.last4?' ··'+esc(x.i.last4):''} · ${when}</span></div><div class="amt">${x.amt?m(x.amt):''}${x.info?'':`<br><button class="pill" data-paid="${esc(x.i.id)}" data-ym="${ym(x.d)}">${x.paid?'Undo':'Mark paid'}</button>`}</div></div>`}
+
+function hero(title,big,extra){return `<section class="hero">${big}${extra||''}</section>`}
+
+function vOverview(){const T=totals(),D=dues(),nm=who();
+ const greet=esc(hello()+(nm?', '+nm:''));
+ if(!state.items.length)return hero(greet,`<p class="lbl">Net worth</p><p class="big">${m(0,0)}</p>`)+`<div class="sheet"><div class="w empty wide"><h2>Let's add your money</h2><p style="margin:0">Add your cards, bank accounts and investments to see your net worth, what's due and where your money sits.</p><div class="acts"><button class="btn pri" data-add="card">Add a card</button><button class="btn" data-add="account">Add an account</button><button class="btn" data-add="invest">Add an investment</button></div><p class="note">Want to look around first? <button class="link" data-act="sample">Load sample data</button></p></div></div>`;
+ const A=Object.entries(T.al).sort((a,b)=>b[1]-a[1]),tot=A.reduce((s,e)=>s+e[1],0),gain=T.inv-T.cost;
+ let acc=0;const ring=A.map(([k,v],x)=>{const a=acc;acc+=v/tot*100;return `${PAL[x%PAL.length]} ${a}% ${acc}%`}).join(',');
+ const cc=items('card').filter(c=>isCredit(c)&&n(c.limit)>0),lim=cc.reduce((s,c)=>s+n(c.limit),0),bal=cc.reduce((s,c)=>s+n(c.balance),0);
+ const hold=state.items.filter(i=>(i.kind==='invest')||(i.kind==='account'&&i.type!=='Loan')).map(i=>({i,v:n(i.kind==='invest'?i.value:i.balance)})).filter(h=>h.v>0).sort((a,b)=>b.v-a.v).slice(0,5);
+ const meter=(b,l)=>`<div class="mt"><i class="${b/l>.3?'hot':''}" style="width:${Math.min(100,b/l*100)}%"></i></div>`;
+ return hero(greet,`<p class="lbl">Net worth</p><p class="big">${m(T.net,0)}</p>`,(T.cost?`<span class="chip">${gain>=0?'▲':'▼'} ${m(Math.abs(gain),0)} on investments (${pct(gain/T.cost)})</span>`:'')+`<div class="trio"><div><span>Cash and deposits</span><b>${m(T.cash,0)}</b></div><div><span>Investments</span><b>${m(T.inv,0)}</b></div><div><span>You owe</span><b>${m(T.debt,0)}</b></div></div>`)+`<div class="sheet">
+ <div class="w"><h2>Coming up</h2>${D.length?D.slice(0,6).map(dueRow).join(''):'<p class="note" style="margin:0">Add a payment due day to a credit card or loan and it shows up here.</p>'}</div>
+ ${tot?`<div class="w"><h2>Where it sits <span class="sub">${esc(mk(tot))} in assets</span></h2><div class="donut"><div class="ring" role="img" aria-label="${esc(A.map(([k,v])=>k+' '+pct(v/tot)).join(', '))}" style="background:conic-gradient(${ring})"><i><b>${esc(mk(tot))}</b>assets</i></div><ul class="lg">${A.map(([k,v],x)=>`<li><s style="background:${PAL[x%PAL.length]}"></s>${esc(k)}<em>${pct(v/tot)}</em></li>`).join('')}</ul></div></div>`:''}
+ ${cc.length?`<div class="w"><h2>Credit card use <a href="#cards">See cards</a></h2><div class="row"><div class="t"><b>All cards</b><span>${pct(bal/lim)} · ${m(bal,0)} of ${m(lim,0)}</span></div>${meter(bal,lim)}</div>${cc.map(c=>`<div class="row"><div class="t"><span>${esc(c.name)}${tail(c)}</span><span>${pct(n(c.balance)/n(c.limit))}</span></div>${meter(n(c.balance),n(c.limit))}</div>`).join('')}<p class="note">Bars turn red above 30% of the limit, a level many lenders watch.</p></div>`:''}
+ ${hold.length?`<div class="w"><h2>Top holdings <a href="#investments">See all</a></h2>${hold.map(h=>`<div class="item">${ico(h.i.kind==='invest'?'chart':'bank',h.i.kind==='invest'?'p':'g')}<div class="grow"><b>${esc(h.i.name)}</b><span class="sub">${esc(h.i.type||'')}</span></div><div class="amt">${m(h.v,0)}</div></div>`).join('')}</div>`:''}
+ </div>`}
+
+function vList(kind){const L=items(kind),T=totals(),t=today();
+ const cfg={card:['Your cards','Owed on credit cards',T.cc],account:['Your accounts','Cash and deposits',T.cash],invest:['Your investments','Current value',T.inv]}[kind];
+ const extra=kind==='account'&&T.loan?`<span class="chip">Loans owed ${m(T.loan,0)}</span>`:kind==='invest'&&T.cost?`<span class="chip">${T.inv>=T.cost?'▲':'▼'} ${m(Math.abs(T.inv-T.cost),0)} on ${m(T.cost,0)} invested</span>`:'';
+ const head=hero(cfg[0],`<p class="lbl">${cfg[1]}</p><p class="big">${m(cfg[2],0)}</p>`,extra);
+ if(!L.length)return head+`<div class="sheet"><div class="w empty wide"><p style="margin:0">No ${NAME[kind]}s yet.</p><div class="acts"><button class="btn pri" data-add="${kind}">Add your first ${NAME[kind]}</button></div></div></div>`;
+ const act=i=>`<div class="acts"><button class="mini" data-edit="${esc(i.id)}">Edit</button><button class="mini del" data-del="${esc(i.id)}">Delete</button></div>`;
+ const nt=i=>i.note?`<span class="sub">${esc(i.note)}</span>`:'';
+ if(kind==='card')return head+`<div class="sheet"><div class="w wide"><h2>${L.length} card${L.length>1?'s':''}<button class="pill" data-add="card">+ Add card</button></h2><div class="cards">${L.map(i=>{const c=isCredit(i),day=parseInt(i.dueDay),lim=n(i.limit),b=n(i.balance);
+  return `<div class="cardwrap"><div class="cc" style="background:${GRAD[i.network]||'linear-gradient(135deg,#4f46e5,#7c3aed)'}"><div class="top"><span>${esc(i.issuer||i.name)}</span><span>${esc((i.network||'').toUpperCase())}</span></div><div class="chp"></div><div class="num">•••• ${esc(i.last4||'····')}</div><div class="bt"><div><span>${esc(i.name)}</span>${c?`<b>${m(b)} owed</b>`:'<b>Debit card</b>'}</div>${c&&day?`<div style="text-align:right"><span>Due</span><b>${esc(fdate(nextDue(day,t)))}</b></div>`:''}</div>${c&&lim?`<div><div class="ut"><i style="width:${Math.min(100,b/lim*100)}%"></i></div><span style="font-size:12px;opacity:.85">${pct(b/lim)} of ${m(lim,0)} limit used</span></div>`:''}</div>${nt(i)}${act(i)}</div>`}).join('')}</div></div></div>`;
+ if(kind==='account')return head+`<div class="sheet"><div class="w wide"><h2>${L.length} account${L.length>1?'s':''}<button class="pill" data-add="account">+ Add account</button></h2>${L.map(i=>{const ln=i.type==='Loan',md=pdate(i.matures);
+  return `<div class="item" style="flex-wrap:wrap">${ico(ln?'loan':'bank',ln?'r':'g')}<div class="grow"><b>${esc(i.name)}</b><span class="sub">${esc([i.type||'Savings',i.bank].filter(Boolean).join(' · '))}${tail(i)}${i.rate!==''&&i.rate!=null?' · '+esc(n(i.rate))+'%':''}${md?' · matures '+esc(fdate(md)):''}${ln&&n(i.minDue)?' · '+m(n(i.minDue))+'/month':''}</span>${nt(i)}</div><div class="amt" style="color:${ln?'var(--neg)':'inherit'}">${ln?'−':''}${m(n(i.balance))}</div><div style="flex-basis:100%">${act(i)}</div></div>`}).join('')}</div></div>`;
+ return head+`<div class="sheet"><div class="w wide"><h2>${L.length} holding${L.length>1?'s':''}<button class="pill" data-add="invest">+ Add investment</button></h2>${L.map(i=>{const g=n(i.value)-n(i.invested),inv=n(i.invested);
+  return `<div class="item" style="flex-wrap:wrap">${ico('chart','p')}<div class="grow"><b>${esc(i.name)}</b><span class="sub">${esc([i.type||'Other',i.platform].filter(Boolean).join(' · '))}${i.units?' · '+esc(n(i.units))+' units':''} · ${m(inv)} invested</span>${nt(i)}</div><div class="amt">${m(n(i.value))}${inv?`<br><span class="gain ${g<0?'dn':'up'}">${g>=0?'+':''}${pct(g/inv)}</span>`:''}</div><div style="flex-basis:100%">${act(i)}</div></div>`}).join('')}
+  <div class="item" style="font-weight:700"><div class="grow">Total</div><div class="amt">${m(T.inv)}<br><span class="gain ${T.inv<T.cost?'dn':'up'}">${T.inv>=T.cost?'+':''}${m(T.inv-T.cost)}</span></div></div></div></div>`}
+
+const VIEWS={overview:vOverview,cards:()=>vList('card'),accounts:()=>vList('account'),investments:()=>vList('invest')};
+function render(){const v=VIEWS[location.hash.slice(1)]?location.hash.slice(1):'overview';
+ for(const a of document.querySelectorAll('#nav a'))if(a.getAttribute('href')==='#'+v)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');
+ const bare=mode==='auth'||mode==='verify'||mode==='loading';
+ $('#nav').hidden=bare;$('#shell').classList.toggle('bare',bare);
+ $('#me').hidden=bare;$('#plus').hidden=bare;$('#me').textContent=initial();
+ {const nm=who(),T={overview:[hello()+(nm?', '+nm:''),new Date().toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'})],cards:['Cards','Credit and debit cards'],accounts:['Accounts','Bank accounts, deposits and loans'],investments:['Investments','What you hold and how it is doing']}[v];$('#ttl').textContent=mode==='loading'?'My money':T[0];$('#sub').textContent=mode==='loading'?'':T[1]}
+ $('#topbar').hidden=mode==='auth'||mode==='verify';
+ if(mode==='auth'){$('#app').innerHTML=vAuth();return}
+ if(mode==='verify'){$('#app').innerHTML=vVerify();return}
+ if(mode==='loading'){$('#app').innerHTML=`<p class="loading">Loading your money…</p>${loadMsg?`<p class="banner">${esc(loadMsg)}</p>`:''}`;return}
+ const sample=state.items.some(i=>i.sample);
+ let html=VIEWS[v]();
+ const notes=(banner?`<p class="banner">${esc(banner)}</p>`:'')+(sample?`<p class="banner">You're looking at sample data. <button class="link" data-act="unsample">Remove it</button></p>`:'');
+ if(notes)html=html.replace('<div class="sheet">','<div class="sheet">'+notes);
+ $('#app').innerHTML=html}
+
+function openSettings(){const local=mode!=='sb';
+ modal('Settings',`<div class="set w2"><label>Currency shown<select name="cur" id="cur2">${CURS.map(c=>`<option${c===state.currency?' selected':''}>${c}</option>`).join('')}</select></label>
+ <div><b>Backup</b><p class="note" style="margin:2px 0 8px">Copy everything as text to keep somewhere safe, or paste a backup back in.</p><div class="acts"><button type="button" class="btn" data-act="copy">Copy backup</button><button type="button" class="btn" data-act="restore">Restore</button><button type="button" class="btn" data-act="wipe" style="color:var(--neg)">Delete all</button></div></div>
+ <div class="item" style="padding:0">${ico('lock','p')}<p class="note" style="margin:0">${local?'Saved in this browser only.':'Saved in your own Google Cloud Firestore database; each login sees only its own data.'} Store only the last 4 digits of cards and accounts, never full numbers, CVVs, PINs or passwords.</p></div>
+ ${local?'':`<button type="button" class="btn full" data-act="signout" style="color:var(--neg)">Sign out${sbUser&&sbUser.email?' ('+esc(sbUser.email)+')':''}</button>`}</div>`,'Done',()=>{});
+ $('#ff').classList.add('one')}
+$('#me').onclick=openSettings;
+$('#ff').addEventListener('change',e=>{if(e.target.id==='cur2'){state.currency=e.target.value;change()}});
+$('#plus').onclick=()=>{modal('Add new',`<div class="pick w2"><button type="button" data-add="card">${ico('card','r')}<span><b>Card</b><span class="sub">Credit or debit card</span></span></button><button type="button" data-add="account">${ico('bank','g')}<span><b>Account</b><span class="sub">Savings, current, deposit, wallet or loan</span></span></button><button type="button" data-add="invest">${ico('chart','p')}<span><b>Investment</b><span class="sub">Stocks, funds, gold, crypto and more</span></span></button></div>`,'',null);$('#ff').classList.add('one')};
+
+const st=t=>{$('#st').textContent=t};
+
+function change(){ver++;render();clearTimeout(tmr);tmr=setTimeout(flush,400);st('Saving…')}
+async function flush(){if(saving){tmr=setTimeout(flush,300);return}
+ saving=true;const v=ver,body=JSON.parse(JSON.stringify(state));
+ try{if(mode==='sb')await sbSave(body);else if(mode==='local')localStorage.setItem(LK,JSON.stringify(body));savedVer=v;st(mode==='sb'?'Saved':mode==='local'?'Saved in this browser':'Not saved')}
+ catch(e){st('Save failed, retrying');console.error(e);setTimeout(()=>{if(savedVer!==ver)flush()},5000)}
+ saving=false;if(ver!==v)flush()}
+function normalize(d){return{currency:CURS.includes(d&&d.currency)?d.currency:guessCur(),items:Array.isArray(d&&d.items)?d.items.filter(x=>x&&typeof x==='object'&&['card','account','invest'].includes(x.kind)).map(x=>({...x,id:String(x.id||uid())})):[]}}
+
+function toast(msg,undo){$('#tm').textContent=msg;undoFn=undo||null;$('#tu').hidden=!undo;$('#toast').classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>$('#toast').classList.remove('on'),6000)}
+$('#tu').onclick=()=>{if(undoFn){undoFn();undoFn=null;change()}$('#toast').classList.remove('on')};
+
+function modal(title,inner,label,fn,danger){$('#dt').textContent=title;$('#ff').innerHTML=inner;$('#fnote').textContent='';$('#sv').textContent=label;$('#sv').hidden=!label;$('#cx').hidden=label==='Done';$('#ff').className='f';$('#sv').className=danger?'btn dng':'btn pri';onSave=fn;$('#ov').classList.add('on');applyIf();setTimeout(()=>($('#ff').querySelector('input,select,textarea')||$('#sv')).focus(),30)}
+const closeM=()=>{$('#ov').classList.remove('on');onSave=null};
+function applyIf(){for(const l of $('#ff').querySelectorAll('[data-if]')){const [k,v]=l.dataset.if.split('=');const s=$('#ff').querySelector(`[name="${k}"]`);l.hidden=!!s&&s.value!==v}}
+$('#ff').addEventListener('change',applyIf);
+$('#cx').onclick=closeM;
+$('#ov').addEventListener('click',e=>{if(e.target.id==='ov')closeM()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#ov').classList.contains('on'))closeM()});
+$('#fm').addEventListener('submit',e=>{e.preventDefault();const err=onSave&&onSave(new FormData($('#fm')));if(err)$('#fnote').textContent=err;else closeM()});
+
+function field(f,it){const v=it[f.k]??'',id='f_'+f.k,nm=`id="${id}" name="${f.k}"`;let inp;
+ if(f.opt)inp=`<select ${nm}>${f.opt.map(o=>`<option${o===v?' selected':''}>${esc(o)}</option>`).join('')}</select>`;
+ else if(f.t==='last4')inp=`<input ${nm} value="${esc(v)}" inputmode="numeric" maxlength="4" placeholder="1234" autocomplete="off">`;
+ else if(f.t==='money'||f.t==='num')inp=`<input ${nm} type="number" step="any" inputmode="decimal" value="${esc(v)}">`;
+ else if(f.t==='day')inp=`<input ${nm} type="number" min="1" max="31" step="1" inputmode="numeric" value="${esc(v)}">`;
+ else if(f.t==='date')inp=`<input ${nm} type="date" value="${esc(v)}">`;
+ else inp=`<input ${nm} value="${esc(v)}" autocomplete="off"${f.ph?` placeholder="${esc(f.ph)}"`:''}>`;
+ return `<label class="${f.w?'w2':''}"${f.if?` data-if="${esc(f.if)}"`:''}>${esc(f.l)}${inp}</label>`}
+function edit(kind,id){const it=id?state.items.find(i=>i.id===id):{kind};if(!it)return;
+ modal((id?'Edit ':'Add ')+NAME[kind],F[kind].map(f=>field(f,it)).join(''),'Save',fd=>{
+  const o={...(id?it:{}),kind,id:id||uid()};
+  for(const f of F[kind]){let v=String(fd.get(f.k)??'').trim();const l=$('#ff').querySelector(`[name="${f.k}"]`).closest('label');if(l.hidden)v='';if(['money','num','day'].includes(f.t))v=v===''?'':n(v);o[f.k]=v}
+  if(!o.name)return 'Give it a name.';
+  if(o.last4&&!/^\d{4}$/.test(o.last4))return 'Last 4 digits should be exactly 4 numbers.';
+  if(o.dueDay!==''&&(o.dueDay<1||o.dueDay>31||o.dueDay%1))return 'Due day should be a whole number from 1 to 31.';
+  for(const f of F[kind])if(typeof o[f.k]==='string'&&/(\d[ -]?){9,}/.test(o[f.k]))return 'That looks like a full card or account number. Keep only the last 4 digits.';
+  delete o.sample;
+  if(id)state.items=state.items.map(i=>i.id===id?o:i);else state.items.push(o);
+  change();toast(id?'Saved':'Added '+o.name)})}
+
+function sampleData(){const t=today(),dd=k=>(t.getDate()+k-1)%28+1,fd=new Date(t);fd.setDate(fd.getDate()+45);
+ return [{kind:'card',name:'Everyday cashback',issuer:'Sample Bank',type:'Credit',network:'Visa',last4:'4821',limit:5000,balance:1240,minDue:60,dueDay:dd(4)},
+ {kind:'card',name:'Travel rewards',issuer:'Example Card Co.',type:'Credit',network:'Mastercard',last4:'7730',limit:8000,balance:3150,minDue:120,dueDay:dd(17)},
+ {kind:'card',name:'Debit card',issuer:'Sample Bank',type:'Debit',network:'Visa',last4:'1094'},
+ {kind:'account',name:'Main savings',bank:'Sample Bank',type:'Savings',last4:'5512',balance:8400,rate:3.5},
+ {kind:'account',name:'Bills account',bank:'Sample Bank',type:'Checking / current',last4:'2087',balance:2150},
+ {kind:'account',name:'1-year deposit',bank:'Sample Bank',type:'Fixed deposit',balance:5000,rate:6.8,matures:ymd(fd)},
+ {kind:'account',name:'Car loan',bank:'Example Finance',type:'Loan',balance:6200,rate:9.2,minDue:310,dueDay:dd(10)},
+ {kind:'invest',name:'Global index fund',type:'ETFs',platform:'Sample Broker',invested:9000,value:11250,units:42},
+ {kind:'invest',name:'Retirement fund',type:'Retirement',platform:'Employer plan',invested:18000,value:21400},
+ {kind:'invest',name:'Tech shares',type:'Stocks',platform:'Sample Broker',invested:4000,value:3620,units:15},
+ {kind:'invest',name:'Gold savings',type:'Gold',platform:'Sample Broker',invested:1500,value:1760},
+ {kind:'invest',name:'Bitcoin',type:'Crypto',platform:'Example Exchange',invested:800,value:950,units:.012}].map(x=>({...x,id:uid(),sample:true}))}
+
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+ if(d.add)edit(d.add);
+ else if(d.edit){const it=state.items.find(i=>i.id===d.edit);if(it)edit(it.kind,it.id)}
+ else if(d.del){const ix=state.items.findIndex(i=>i.id===d.del);if(ix<0)return;const [it]=state.items.splice(ix,1);change();toast('Deleted '+it.name,()=>state.items.splice(ix,0,it))}
+ else if(d.paid){const it=state.items.find(i=>i.id===d.paid);if(!it)return;const was=it.paidFor||'';it.paidFor=it.paidFor===d.ym?'':d.ym;change();toast(it.paidFor?'Marked '+it.name+' paid':'Marked unpaid',()=>{it.paidFor=was})}
+ else if(d.act==='sample'){state.items.push(...sampleData());change()}
+ else if(d.act==='unsample'){const old=state.items;state.items=old.filter(i=>!i.sample);change();toast('Sample data removed',()=>{state.items=old})}
+ else if(d.act==='copy'){const txt=JSON.stringify(state);const show=()=>modal('Your backup','<p>Select all of this text and copy it somewhere safe.</p><label class="w2">Backup<textarea readonly>'+esc(txt)+'</textarea></label>','Done',()=>{});
+  try{navigator.clipboard.writeText(txt).then(()=>toast('Backup copied'),show)}catch(err){show()}}
+ else if(d.act==='restore')modal('Restore from backup','<p>Paste a backup you copied earlier. It replaces everything here now.</p><label class="w2">Backup text<textarea name="b"></textarea></label>','Restore',fd=>{let o;try{o=JSON.parse(String(fd.get('b')))}catch(err){return 'That text is not a valid backup.'}if(!o||!Array.isArray(o.items))return 'That text is not a valid backup.';const old=state;state=normalize(o);change();toast('Backup restored',()=>{state=old})});
+ else if(d.act==='wipe')modal('Delete all data?','<p>This removes every card, account and investment. You can undo for a few seconds afterwards.</p>','Delete everything',()=>{const old=state.items;state.items=[];change();toast('All data deleted',()=>{state.items=old})},true)});
+window.addEventListener('hashchange',render);
+
+function fallback(msg){try{const s=localStorage.getItem(LK);state=normalize(s?JSON.parse(s):null);mode='local'}catch(e){mode='mem';msg='Your browser blocks saving here, so changes will be lost when you close the page.'}banner=msg;st(mode==='local'?'Saved in this browser':'Not saved');render()}
+render();
+const CFG=window.MONEY_CONFIG||{};let auth=null,fs=null,sbUser=null;
+const vaultRef=()=>fs.collection('vaults').doc(sbUser.uid);
+async function sbLoad(){const snap=await vaultRef().get();state=normalize(snap.exists?snap.data():null);savedVer=ver;mode='sb';banner='';st('Saved');render()}
+async function sbSave(body){await vaultRef().set({...body,updatedAt:new Date().toISOString()})}
+const isVerified=u=>u.emailVerified||u.providerData.some(p=>p&&p.providerId!=='password');
+let sentAt=0;
+const DISPOSABLE=['mailinator.com','guerrillamail.com','10minutemail.com','tempmail.com','temp-mail.org','yopmail.com','trashmail.com','sharklasers.com','getnada.com','dispostable.com','maildrop.cc','throwawaymail.com','fakeinbox.com','mintemail.com','mohmal.com','emailondeck.com','tempail.com','discard.email'];
+const TYPO={'gmial.com':'gmail.com','gmai.com':'gmail.com','gmail.co':'gmail.com','gmail.con':'gmail.com','gamil.com':'gmail.com','gnail.com':'gmail.com','yahoo.con':'yahoo.com','yaho.com':'yahoo.com','hotmial.com':'hotmail.com','hotmail.con':'hotmail.com','outlook.con':'outlook.com','outlok.com':'outlook.com','iclod.com':'icloud.com'};
+const RESERVED=/(^|\.)(example\.(com|org|net)|test|invalid|localhost|local)$/;
+function emailProblem(e){const m=/^[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})$/.exec(e);
+ if(!m||e.includes('..')||/^\.|\.@/.test(e)||e.length>254)return "That doesn't look like a real email address. Check it and try again.";
+ const d=m[1].toLowerCase();if(d.split('.').some(x=>x.startsWith('-')||x.endsWith('-')))return "That email's domain doesn't look right.";
+ if(TYPO[d])return 'Did you mean '+e.split('@')[0]+'@'+TYPO[d]+'?';
+ if(RESERVED.test(d))return 'Use your real email address. Test addresses are not accepted.';
+ if(DISPOSABLE.includes(d))return 'Disposable email addresses are not accepted. Use your own email.';
+ return ''}
+function authShell(h,p,inner){return `<div class="auth"><section class="art"><div class="brand"><span class="logo">M</span>My money</div><div class="stack" aria-hidden="true"><div class="cc" style="background:linear-gradient(135deg,#1e293b,#475569);left:80px;top:0;transform:rotate(-8deg)"><div class="top"><span>Travel rewards</span><span>MASTERCARD</span></div><div class="chp"></div><div class="num">•••• 7730</div><div class="bt"><span>Credit</span></div></div><div class="cc" style="background:linear-gradient(135deg,#0ea5e9,#6366f1);left:0;top:50px;transform:rotate(4deg)"><div class="top"><span>Everyday cashback</span><span>VISA</span></div><div class="chp"></div><div class="num">•••• 4821</div><div class="bt"><span>Credit</span></div></div></div><div><h1>${h}</h1><p>${p}</p></div></section><div class="authsheet">${inner}</div></div>`}
+function vVerify(){const em=sbUser&&sbUser.email||'your email';return authShell('One quick check.','Confirming your email keeps your money data tied to you.',`<h2>Confirm your email</h2><p style="margin:0">We sent a link to <b>${esc(em)}</b>. Open it to prove the address is yours, then come back here.</p><p class="note" style="margin:0">Can't find it? Check your spam or promotions folder.</p><p id="aerr" class="err" role="alert"></p><button class="btn pri full" data-act="verified">I've confirmed it</button><button class="btn full" data-act="resend">Send the link again</button><button class="btn ghost" data-act="signout">Use a different email</button>`)}
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-act=verified],[data-act=resend],[data-act=signout]');if(!b||!auth)return;const a=b.dataset.act,out=$('#aerr'),u=auth.currentUser;
+ if(a==='signout'){closeM();return auth.signOut()}if(!u)return;
+ if(a==='resend'){if(Date.now()-sentAt<60000){out.textContent='A link was sent less than a minute ago. Please wait a moment.';return}try{await u.sendEmailVerification();sentAt=Date.now();out.style.color='var(--pos)';out.textContent='Sent. Check your inbox.'}catch(x){out.style.color='';out.textContent=AUTHMSG[x&&x.code]||(x&&x.message)||'Could not send the email.'}return}
+ out.style.color='';out.textContent='Checking…';
+ try{await u.reload();const v=auth.currentUser;if(!isVerified(v)){out.textContent="Not confirmed yet. Click the link in the email first.";return}await v.getIdToken(true);sbUser=v;mode='loading';render();await sbLoad()}catch(x){out.textContent=(x&&x.message)||'Could not check right now.'}});
+const AUTHMSG={'auth/invalid-credential':'Wrong email or password.','auth/wrong-password':'Wrong email or password.','auth/user-not-found':'No account with that email. Use Create account.','auth/email-already-in-use':'That email already has an account. Use Sign in.','auth/invalid-email':'That email address looks wrong.','auth/weak-password':'Choose a longer password.','auth/too-many-requests':'Too many tries. Wait a few minutes and try again.','auth/configuration-not-found':'Sign-in is not set up in Firebase yet (Authentication > Get started).','auth/account-exists-with-different-credential':'That email already signs in another way. Sign in with email and password instead.','auth/unauthorized-domain':'This web address is not allowed for Google sign-in yet (Authentication > Settings > Authorized domains).','auth/operation-not-allowed':'Email sign-in is not turned on in Firebase yet (Authentication > Sign-in method).'};
+const EYE='<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M4 4l16 16"/></svg>';
+const GLOGO='<svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>';
+const pwField=(id,label,ac)=>`<label>${label}<span class="pw"><input name="${id}" id="${id}" type="password" autocomplete="${ac}" minlength="8" required><button type="button" class="eye" data-for="${id}" aria-label="Show password" aria-pressed="false" aria-controls="${id}">${EYE}</button></span></label>`;
+const gBtn=t=>`<button type="button" class="gbtn" data-act="google">${GLOGO}<span>${t}</span></button><div class="or"><span>or</span></div>`;
+function vAuth(){
+ if(location.hash==='#signup')return authShell('Start tracking in a minute.','Add your cards, accounts and investments and see your net worth and every due date in one place.',`<h2>Sign up</h2>${gBtn('Sign up with Google')}<form id="auth" data-mode="up" class="f one" novalidate><label>Email address<input name="email" type="email" autocomplete="email" placeholder="Enter your email address" required></label>${pwField('pw','Password (8 or more characters)','new-password')}${pwField('pw2','Confirm password','new-password')}<p id="aerr" class="err" role="alert"></p><button class="btn pri full" type="submit">Create account</button></form><p class="note" style="text-align:center">Already have an account? <a class="link" href="#overview">Sign in</a></p>`);
+ return authShell('All your money, one calm place.','Cards, accounts and investments together, with every due date in view.',`<h2>Welcome back</h2>${gBtn('Continue with Google')}<form id="auth" data-mode="in" class="f one" novalidate><label>Email address<input name="email" type="email" autocomplete="email" placeholder="Enter your email address" required></label>${pwField('pw','Password','current-password')}<p id="aerr" class="err" role="alert"></p><button class="btn pri full" type="submit">Sign in</button><button class="btn ghost" type="button" data-act="reset">Forgot password?</button></form><p class="note" style="text-align:center">New here? <a class="link" href="#signup">Create an account</a></p>`)}
+document.addEventListener('submit',async e=>{if(e.target.id!=='auth')return;e.preventDefault();const up=e.target.dataset.mode==='up',fd=new FormData(e.target),email=String(fd.get('email')||'').trim(),password=String(fd.get('pw')||''),out=$('#aerr');
+ if(!email||password.length<8){out.textContent='Enter your email and a password of at least 8 characters.';return}
+ if(up){const bad=emailProblem(email);if(bad){out.textContent=bad;return}}
+ if(up&&password!==String(fd.get('pw2')||'')){out.textContent="The two passwords don't match.";return}
+ out.textContent='Working…';
+ try{if(up){const c=await auth.createUserWithEmailAndPassword(email,password);try{await c.user.sendEmailVerification();sentAt=Date.now()}catch(x){console.error(x)}}else await auth.signInWithEmailAndPassword(email,password)}catch(x){out.textContent=AUTHMSG[x&&x.code]||(x&&x.message)||'Sign-in failed.'}});
+document.addEventListener('click',async e=>{if(!e.target.closest('[data-act=google]'))return;const out=$('#aerr'),prov=new firebase.auth.GoogleAuthProvider();prov.setCustomParameters({prompt:'select_account'});
+ try{await auth.signInWithPopup(prov)}catch(x){const c=x&&x.code;if(c==='auth/popup-blocked'||c==='auth/operation-not-supported-in-this-environment'){try{await auth.signInWithRedirect(prov)}catch(y){out.textContent=AUTHMSG[y&&y.code]||y.message}}else if(c!=='auth/popup-closed-by-user'&&c!=='auth/cancelled-popup-request')out.textContent=AUTHMSG[c]||(x&&x.message)||'Google sign-in failed.'}});
+document.addEventListener('click',async e=>{if(!e.target.closest('[data-act=reset]'))return;const em=String(($('#auth [name=email]')||{}).value||'').trim(),out=$('#aerr');if(!em){out.textContent='Type your email above first.';return}
+ try{await auth.sendPasswordResetEmail(em);out.textContent='If that email has an account, a reset link is on its way.'}catch(x){out.textContent=AUTHMSG[x&&x.code]||'Could not send the reset email.'}});
+document.addEventListener('click',e=>{const b=e.target.closest('.eye');if(!b)return;const i=document.getElementById(b.dataset.for),show=i.type==='password';i.type=show?'text':'password';b.setAttribute('aria-pressed',String(show));b.setAttribute('aria-label',show?'Hide password':'Show password');i.focus()});
+if(CFG.apiKey&&CFG.projectId&&window.firebase){
+ firebase.initializeApp(CFG);auth=firebase.auth();fs=firebase.firestore();
+ auth.onAuthStateChanged(u=>{
+  if(u){if(location.hash==='#signup')location.hash='overview';if(!isVerified(u)){sbUser=u;mode='verify';st('Email not verified');render();return}if(!sbUser||sbUser.uid!==u.uid||mode==='verify'){sbUser=u;mode='loading';render();sbLoad().catch(x=>{console.error(x);loadMsg="Couldn't load your data: "+(x.message||'unknown error');render()})}}
+  else{sbUser=null;state=normalize(null);mode='auth';st('Signed out');render()}});
+}else fallback(CFG.apiKey?"Couldn't load the database library, so data is saved in this browser for now.":'No database is set up yet (see config.js), so data is saved in this browser only.');
+}
