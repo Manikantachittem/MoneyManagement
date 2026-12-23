@@ -7,10 +7,15 @@ export const pdate=s=>{const [y,mo,d]=String(s).split('-').map(Number);return y&
 export const isCredit=i=>i.kind==='card'&&i.type!=='Debit';
 export const daysTo=(d,t)=>Math.round((d-t)/864e5);
 export function nextDue(day,t){const mk=(y,mo)=>new Date(y,mo,Math.min(day,new Date(y,mo+1,0).getDate()));let d=mk(t.getFullYear(),t.getMonth());if(d<t)d=mk(t.getFullYear(),t.getMonth()+1);return d}
+// Paid so far towards a loan's payment for one month, when it was less than the full payment.
+export const partPaid=(i,month)=>i.part&&i.part.ym===month?n(i.part.paid):0;
+// A card with nothing owed has no payment, and nor has a loan once a recorded payment clears it.
+const owes=i=>isCredit(i)?n(i.balance)>0:!(i.lastPay&&i.balance===0);
 // t is the start of today.
 export function dues(items,t){const out=[];
  for(const i of items){const day=parseInt(i.dueDay);
-  if(day>=1&&day<=31&&((isCredit(i)&&n(i.balance)>0)||(i.kind==='account'&&i.type==='Loan'))){const d=nextDue(day,t);out.push({i,d,paid:i.paidFor===ym(d),amt:isCredit(i)?(n(i.minDue)||n(i.balance)):n(i.minDue),what:isCredit(i)?'Card payment':'Loan payment'})}
+  if(day>=1&&day<=31&&(isCredit(i)||(i.kind==='account'&&i.type==='Loan'))){const d=nextDue(day,t),mo=ym(d),paid=i.paidFor===mo;
+   if(paid||owes(i))out.push({i,d,paid,amt:paid&&i.lastPay&&i.lastPay.ym===mo?n(i.lastPay.paid):isCredit(i)?(n(i.minDue)||n(i.balance)):Math.max(0,n(i.minDue)-partPaid(i,mo)),what:isCredit(i)?'Card payment':'Loan payment'})}
   if(i.kind==='account'&&i.type==='Fixed deposit'){const d=pdate(i.matures);if(d&&d>=t&&(d-t)/864e5<=90)out.push({i,d,info:1,amt:n(i.balance),what:'Deposit matures'})}}
  return out.sort((a,b)=>(a.paid?1:0)-(b.paid?1:0)||a.d-b.d)}
 // Reminders go out every day from this many days before the due date, up to and including the due date.
