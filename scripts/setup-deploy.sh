@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Creates the dev and qa test projects, and lets the Deploy workflow publish to them and to production
-# without a key to store. Run it once in Google Cloud Shell as the owner of the production project.
-# It is safe to run again: it skips what is already there.
+# Sets up the test projects (dev and qa), and lets the Deploy workflow publish to them and to production
+# without a key to store. Run it once in Google Cloud Shell as the owner of the projects.
+# The projects are the ones in .firebaserc. It creates those that don't exist, and for one that does,
+# shows what is in it and asks first. It is safe to run again: it skips what is already there.
 set -euo pipefail
 
 PRODUCTION=moneymanagement-233c1
 PRODUCTION_NUMBER=327779918178
-TEST_PROJECTS=("$PRODUCTION-dev" "$PRODUCTION-qa") # The same names as in .firebaserc.
+FIREBASERC="$(dirname "$0")/../.firebaserc"
 REPOSITORY_ID=1482470997 # Manikantachittem/MoneyManagement. Unlike the name, nobody else can ever take it over.
 POOL=github
 PROVIDER=moneymanagement
@@ -43,15 +44,87 @@ enable_services() {
 }
 
 firebase=https://firebase.googleapis.com/v1beta1
+APP="My money" # deploy.yml finds the app by this name too.
 has_firebase() { api "$1" GET "$firebase/projects/$1" 2> /dev/null | jq -e .projectId; }
-has_app() { api "$1" GET "$firebase/projects/$1/webApps" 2> /dev/null | jq -e '.apps | length > 0'; }
+has_app() { api "$1" GET "$firebase/projects/$1/webApps" 2> /dev/null | jq -e --arg name "$APP" 'any(.apps[]?; .displayName == $name)'; }
 
-create_test_project() {
-  local project=$1 location
-  echo "Test project $project"
-  if ! gcloud projects describe "$project" > /dev/null 2>&1; then
-    gcloud projects create "$project" --name="My money ${project##*-}"
+# show LABEL COMMAND...: a failed check must not look like an empty project.
+show() {
+  local label=$1 found
+  shift
+  if found=$("$@" 2> /dev/null); then
+    echo "  $label: $(paste -sd ' ' <<< "${found:-none}")"
+  else
+    echo "  $label: couldn't check (often because it was never turned on)"
   fi
+}
+# These only read. They go through the production project, so nothing has to be turned on in the other one.
+find_sites() { api "$PRODUCTION" GET "https://firebasehosting.googleapis.com/v1beta1/projects/$1/sites" | jq -r '.sites[]?.defaultUrl'; }
+find_apps() { api "$PRODUCTION" GET "$firebase/projects/$1:searchApps" | jq -r '.apps[]? | .displayName // .appId'; }
+find_logins() {
+  api "$PRODUCTION" POST "https://identitytoolkit.googleapis.com/v1/projects/$1/accounts:query" '{"returnUserInfo":false}' |
+    jq -r '.recordsCount // 0'
+}
+find_collections() {
+  api "$PRODUCTION" POST "https://firestore.googleapis.com/v1/projects/$1/databases/(default)/documents:listCollectionIds" '{"pageSize":20}' |
+    jq -r '.collectionIds[]?'
+}
+find_services() {
+  gcloud services list --enabled --project="$1" --billing-project="$PRODUCTION" --format='value(config.name)' | sed 's/\.googleapis\.com$//'
+}
+
+# Creates the project, or gets a yes to use the existing one. Changes nothing in an existing project.
+claim_project() {
+  local project=$1 environment=$2 state output answer
+  if ! state=$(gcloud projects describe "$project" --format='value(lifecycleState)' 2> /dev/null); then
+    echo "Creating the project $project for $environment"
+    if ! output=$(gcloud projects create "$project" --name="My money $environment" 2>&1); then
+      echo "$output" >&2
+      if grep -qi quota <<< "$output"; then
+        cat >&2 << END
+
+Stopped: your Google account can't create any more projects.
+Use a project you already have for $environment instead: put its ID next to "$environment" in .firebaserc,
+on GitHub too, and run this again. "gcloud projects list" shows your projects.
+Deleting an old project doesn't make room straight away. Google keeps counting it for about 30 days.
+END
+      else
+        echo "Stopped: couldn't create $project. If the name is taken, put another one in .firebaserc." >&2
+      fi
+      exit 1
+    fi
+    return
+  fi
+  if [ "$state" != ACTIVE ]; then
+    echo "Stopped: $project is being deleted. Restore it, or put another project in .firebaserc." >&2
+    exit 1
+  fi
+  # Set up by an earlier run, so it was already agreed to.
+  if gcloud iam service-accounts describe "github-deploy@$project.iam.gserviceaccount.com" --project="$project" > /dev/null 2>&1; then
+    return
+  fi
+
+  echo
+  echo "$project already exists. This is what it has:"
+  show "Name" gcloud projects describe "$project" --format='value(name)'
+  show "Created" gcloud projects describe "$project" --format='value(createTime.date())'
+  show "Websites" find_sites "$project"
+  show "Firebase apps" find_apps "$project"
+  show "Logins" find_logins "$project"
+  show "Database collections" find_collections "$project"
+  show "Google services turned on" find_services "$project"
+  echo "Using it for $environment replaces its website and its database rules at the first deploy."
+  echo "Its data and logins stay, and the test version of My money would share them."
+  read -r -p "To use it for $environment, type its ID ($project). Press Enter to stop: " answer || true
+  if [ "$answer" != "$project" ]; then
+    echo "Stopped. $project was not changed." >&2
+    exit 1
+  fi
+}
+
+set_up_test_project() {
+  local project=$1 location
+  echo "Setting up $project"
   enable_services "$project"
 
   if ! has_firebase "$project" > /dev/null; then
@@ -61,7 +134,7 @@ create_test_project() {
     fi
   fi
   if ! has_app "$project" > /dev/null; then
-    api "$project" POST "$firebase/projects/$project/webApps" '{"displayName":"My money"}' > /dev/null
+    api "$project" POST "$firebase/projects/$project/webApps" "{\"displayName\":\"$APP\"}" > /dev/null
     retry has_app "$project"
   fi
   if ! api "$project" GET "https://firebasehosting.googleapis.com/v1beta1/projects/$project/sites" | jq -e '.sites | length > 0' > /dev/null; then
@@ -91,6 +164,20 @@ allow_deploys() {
     --member="principalSet://iam.googleapis.com/projects/$PRODUCTION_NUMBER/locations/global/workloadIdentityPools/$POOL/attribute.environment/$environment"
 }
 
+# Every environment in .firebaserc other than production is a test environment.
+mapfile -t environments < <(jq -er '.projects | del(.default, .production) | keys[]' "$FIREBASERC")
+project_of() { jq -er --arg name "$1" '.projects[$name]' "$FIREBASERC"; }
+if [ "$(project_of production)" != "$PRODUCTION" ] ||
+  jq -e '[.projects | del(.default) | .[]] | length != (unique | length)' "$FIREBASERC" > /dev/null; then
+  echo "Stopped: in .firebaserc, production must be $PRODUCTION and every environment needs a project of its own." >&2
+  exit 1
+fi
+
+# Settle all the projects first, so a no or a full quota stops this before anything is half set up.
+for environment in "${environments[@]}"; do
+  claim_project "$(project_of "$environment")" "$environment"
+done
+
 echo "Trusting this GitHub repository"
 enable_services "$PRODUCTION"
 if ! gcloud iam workload-identity-pools describe "$POOL" --location=global --project="$PRODUCTION" > /dev/null 2>&1; then
@@ -107,9 +194,10 @@ retry gcloud iam workload-identity-pools providers "$action" "$PROVIDER" \
   --attribute-mapping="$MAPPING" --attribute-condition="$CONDITION"
 
 allow_deploys "$PRODUCTION" production
-for project in "${TEST_PROJECTS[@]}"; do
-  create_test_project "$project"
-  allow_deploys "$project" "${project##*-}"
+for environment in "${environments[@]}"; do
+  project=$(project_of "$environment")
+  set_up_test_project "$project"
+  allow_deploys "$project" "$environment"
 done
 
 echo

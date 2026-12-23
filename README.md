@@ -63,7 +63,7 @@ Each run tests and builds the app first, and publishes the site and `firestore.r
    ```sh
    git clone https://github.com/Manikantachittem/moneymanagement && bash moneymanagement/scripts/setup-deploy.sh
    ```
-   There is no key or GitHub secret to create.
+   There is no key or GitHub secret to create. The script uses the project IDs in [`.firebaserc`](.firebaserc). It creates a project that doesn't exist. If one does, it shows what's in it and asks first. If Google says your project quota is used up, put the IDs of projects you no longer need there.
 3. **Turn on sign-in** for `dev` and `qa` with the links it prints at the end.
 
 ### Good to know
@@ -72,7 +72,7 @@ Each run tests and builds the app first, and publishes the site and `firestore.r
 - Payment reminders run only for production. On `dev` and `qa` the app says the reminder job isn't set up.
 - Change the database rules in `firestore.rules`, not in the Firebase console. The next deploy replaces whatever is in the console.
 - To undo a deploy, use *Hosting > Release history > Roll back* in the Firebase console. That restores the site, not the rules.
-- To add an environment, add it to `options` in `.github/workflows/deploy.yml` and to `.firebaserc`, add its project to `TEST_PROJECTS` in `scripts/setup-deploy.sh`, and run that script again. The project's name must end in `-` and the environment's name.
+- To add an environment, add it to `options` in `.github/workflows/deploy.yml`, and its project to `.firebaserc`, and run `scripts/setup-deploy.sh` again.
 
 ## Use it as an app on your iPhone
 

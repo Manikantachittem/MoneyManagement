@@ -97,7 +97,10 @@ jobs:
       - name: Connect the app to the test project
         if: inputs.environment != 'production' # config.js already holds production's settings.
         run: |
-          firebase apps:sdkconfig WEB --project "$PROJECT" --non-interactive --json |
+          # A project that was used before can hold other apps, so pick ours by name.
+          app=$(firebase apps:list WEB --project "$PROJECT" --non-interactive --json |
+            jq -er 'first(.result[] | select(.displayName == "My money")).appId')
+          firebase apps:sdkconfig WEB "$app" --project "$PROJECT" --non-interactive --json |
             jq -er '.result.sdkConfig | select(.projectId and .apiKey) | "window.MONEY_CONFIG = \(tojson);"' > config.js
       - name: Build
         run: |
