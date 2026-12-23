@@ -210,5 +210,5 @@ async function main() {
 }
 
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
-  main().catch(err => { console.error(`Reminder job failed: ${err.code || ''} ${err.name}`.trim()); if (/FIREBASE_SERVICE_ACCOUNT/.test(err.message)) console.error(err.message); process.exitCode = 1; });
+  main().catch(err => { if (process.env.TEST_SITE) console.log(`::error::Could not open the ${process.env.TEST_SITE} database. Run scripts/setup-test-reminders.sh once (see reminders/README.md), wait 5 minutes and try again.`); console.error(`Reminder job failed: ${err.code || ''} ${err.name}`.trim()); if (/FIREBASE_SERVICE_ACCOUNT/.test(err.message)) console.error(err.message); process.exitCode = 1; });
 }
