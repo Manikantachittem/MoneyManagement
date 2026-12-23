@@ -71,7 +71,7 @@ Each run tests and builds the app first, and publishes the site and `firestore.r
 ### Good to know
 
 - Create new test accounts on `dev` and `qa`. Accounts from the real site don't exist there.
-- Payment reminders run only for production. On `dev` and `qa` the app says the reminder job isn't set up.
+- Hourly payment reminders run only for production. You can [try them on `dev` and `qa`](reminders/README.md#trying-it-on-dev-or-qa) by hand, sent only to your own test address.
 - Change the database rules in `firestore.rules`, not in the Firebase console. The next deploy replaces whatever is in the console.
 - To undo a deploy, use *Hosting > Release history > Roll back* in the Firebase console. That restores the site, not the rules.
 - To add an environment, add it to `options` in `.github/workflows/deploy.yml`, and its project to `.firebaserc`, and run `scripts/setup-deploy.sh` again.

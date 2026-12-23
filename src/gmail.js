@@ -6,8 +6,8 @@ const SCOPE='https://www.googleapis.com/auth/gmail.readonly',API='https://gmail.
 // Setup: README.md > Filling in balances from Gmail
 const CLIENTS={
  'affable-tangent-466122-f1':'574008897923-0jbjqu21p2fsa57863oqhok3mcauegqe.apps.googleusercontent.com', // dev
- 'bubbly-sentinel-467818-e6':'', // qa
- 'moneymanagement-233c1':'' // production
+ 'bubbly-sentinel-467818-e6':'785067724944-kp55dvkoei0md53hmjad4n44tfos7pjs.apps.googleusercontent.com', // qa
+ 'moneymanagement-233c1':'327779918178-iflf7f2b2k7rscja34fkepchib8arjdd.apps.googleusercontent.com' // production
 };
 export const gmailClient=cfg=>cfg.gmailClientId||CLIENTS[cfg.projectId]||'';
 const fail=message=>Object.assign(new Error(message),{shown:true});
