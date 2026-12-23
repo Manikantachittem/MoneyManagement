@@ -70,9 +70,38 @@ function readCard(mail,base,subject){const known=LIMIT.test(subject)||OWNED.test
  for(const t of texts(mail.payload)){const all=subject+' '+t,last4=digits(all);
   if(!last4&&!(base.bank==='Apple Card'&&known)||!(known?isCard(base.bank,all):shows(base.bank,subject,t)))continue; // Apple never names digits
   const limit=LIMIT.test(subject)?one(all,String.raw`new credit limit|credit limit(?: has increased)?(?: from \$[\d,]+(?:\.\d\d)?)? to`,AMOUNT,money):null;
-  return{...base,kind:'card',bare:true,last4,...(limit>0?{limit}:{})}}
+  return{...base,kind:'card',bare:true,last4,...cardType(mail,base.bank),...(limit>0?{limit}:{})}}
  return null}
 const isCard=(bank,t)=>CARD_ONLY.includes(bank)||/credit card|mastercard|\bvisa\b|card ending|cardmember/i.test(t)&&!/deposit statement/i.test(t);
+
+// Card names, so that other words next to the digits are never taken for one. A card that isn't here is named after its bank.
+const PRODUCTS={
+ Chase:['Freedom Unlimited','Freedom Flex','Freedom Rise','Freedom Student','Freedom','Slate Edge','Slate','Sapphire Preferred','Sapphire Reserve','Ink Business Cash','Ink Business Unlimited','Ink Business Preferred','Prime Visa','Amazon Visa'],
+ Discover:['Discover it Miles','Discover it Chrome','Discover it Secured','Discover it Student','Discover it'],
+ Citi:['Double Cash','Custom Cash','Strata Premier','Strata Elite','Strata','Simplicity','Diamond Preferred','Rewards+','Costco Anywhere'],
+ 'Capital One':['Venture X','VentureOne','Venture','Quicksilver','QuicksilverOne','SavorOne','Savor','Platinum'],
+ 'American Express':['Blue Cash Everyday','Blue Cash Preferred','Blue Business Cash','Blue Business Plus','Cash Magnet','Gold','Platinum','Green','Delta SkyMiles Gold','Delta SkyMiles Blue','Delta SkyMiles Platinum','Delta SkyMiles Reserve','Hilton Honors','Marriott Bonvoy Brilliant','Marriott Bonvoy Bevy'],
+ 'Bank of America':['Customized Cash Rewards','Unlimited Cash Rewards','Travel Rewards','Premium Rewards','BankAmericard'],
+ 'Wells Fargo':['Active Cash','Autograph Journey','Autograph','Reflect','Attune'],
+ 'U.S. Bank':['Altitude Go','Altitude Connect','Altitude Reserve','Cash+','Shopper Cash Rewards'],
+ Chime:['Credit Builder']};
+const NETWORK={visa:'Visa',mastercard:'Mastercard',rupay:'RuPay'};
+const ownNetwork=bank=>({'Apple Card':'Mastercard',Discover:'Discover','American Express':'Amex'})[bank]||''; // these banks' own cards have only one
+const agree=list=>{const all=[...new Set(list)].sort((a,b)=>b.length-a.length);return all.every(v=>all[0]?.startsWith(v))?all[0]||'':''}; // "Freedom" and "Freedom Unlimited" agree
+// The name and network an email gives its card, each '' if it gives none or two different ones. Ads and footers name other cards, so only
+// three places count: right before the last digits, right after "your", and a sender name that ends in "card".
+function cardType(mail,bank){
+ const clean=v=>v.replace(/[®™℠]/g,' ').replace(/\s+/g,' ').trim(),esc=v=>v.replace(/[.+]/g,'\\$&'),names=(PRODUCTS[bank]||[]).slice().sort((a,b)=>b.length-a.length);
+ const card=String.raw`(?:${esc(bank)} )?(${names.map(esc).join('|')||'(?!)'})?(?![a-z])((?: ?(?:[Cc]redit|[Cc]ard|CREDIT|CARD|Visa|VISA|Mastercard|MasterCard|MASTERCARD|RuPay|Signature|World|Elite|Infinite|[Aa]ccount)(?![a-z]))*)`;
+ const product=[],network=[],add=x=>{if(x?.[1])product.push(x[1]);const w=/visa|mastercard|rupay/i.exec((x?.[1]||'')+(x?.[2]||''));if(w)network.push(NETWORK[w[0].toLowerCase()])};
+ const from=clean(header(mail,'from').replace(/\s*<[^>]*>\s*$/,'').replace(/"/g,'')),whole=new RegExp('^'+card+'$');
+ if(/card$/i.test(from))add(whole.exec(from));
+ for(const raw of [plain(header(mail,'subject')),...texts(mail.payload)]){const t=clean(raw);
+  for(const x of t.matchAll(ENDING)){const before=t.slice(Math.max(0,x.index-80),x.index).trimEnd();
+   // The longest piece of the words before the digits that is nothing but a card's name.
+   for(let i=0;i<before.length;i++)if(!i||before[i-1]===' '){const hit=whole.exec(before.slice(i));if(hit){add(hit);break}}}
+  for(const x of t.matchAll(new RegExp(String.raw`\b[Yy]our (?:new )?`+card,'g')))add(x)}
+ return{product:agree(product),network:ownNetwork(bank)||(new Set(network).size===1?network[0]:'')}}
 
 // What one email says, or null if it shows no statement, balance or card. `date` is when it arrived.
 export function readMail(mail){
@@ -98,13 +127,14 @@ export function readMail(mail){
  else{const unread=attached(mail.payload)?'attachment':'link';if(!card||!last4&&bank!=='Apple Card')return{...base,last4,unread};got={...base,kind:'card',bare:true,statement:true,last4,closed,unread}}
  // Dates that make no sense for this email are left out.
  const away=s=>Math.abs(pdate(s)-sent)/864e5;if(got.due&&away(got.due)>45)got.due='';if(got.closed&&away(got.closed)>15)got.closed='';
- return got}
+ return got.kind==='card'?{...got,...cardType(mail,bank)}:got}
 
 // What the emails say together: `found` has the newest bill or balance for each card and account, `cards` the cards that have no
 // readable bill, and `unread` the other statements that couldn't be read. t is the start of today.
-export function readAll(mails,t){const found=new Map(),cards=new Map(),unread=new Map(),limits=new Map(),put=(map,k,x)=>{if(!map.has(k))map.set(k,x)};
+export function readAll(mails,t){const found=new Map(),cards=new Map(),unread=new Map(),limits=new Map(),types=new Map(),put=(map,k,x)=>{if(!map.has(k))map.set(k,x)};
  for(const x of [...mails].sort((a,b)=>b.internalDate-a.internalDate).map(readMail)){if(!x)continue;
   const key=x.bank+x.last4;
+  if(x.kind==='card')types.set(key,[...types.get(key)||[],x]);
   if(x.limit)put(limits,key,{limit:x.limit,limitDate:x.date});
   if(!x.bare)put(x.unread?unread:found,key+(x.kind||''),x);
   // An older email can still tell the limit, but not that the person still has the card.
@@ -114,7 +144,9 @@ export function readAll(mails,t){const found=new Map(),cards=new Map(),unread=ne
  for(const x of found.values())if(x.kind==='card')cards.delete(x.bank+x.last4);
  // A statement that couldn't be read isn't listed apart from its card.
  for(const [k,u] of unread)if(u.unread!=='unproven'&&cards.has(k)){cards.set(k,{...cards.get(k),unread:u.unread});unread.delete(k)}
- const full=x=>x.kind==='card'?{...x,limit:undefined,...limits.get(x.bank+x.last4)}:x;
+ // The name and network can come from any of the card's emails. Where those differ, neither is used.
+ const full=x=>{if(x.kind!=='card')return x;const key=x.bank+x.last4,all=types.get(key),nets=new Set(all.map(y=>y.network).filter(Boolean));
+  return{...x,limit:undefined,...limits.get(key),product:agree(all.map(y=>y.product).filter(Boolean)),network:nets.size===1?[...nets][0]:''}};
  return{found:[...found.values()].map(full),cards:[...cards.values()].map(full),unread:[...unread.values()]}}
 
 // The day the bill counts from. An email can come a few days before or after the billing date saved on the card.
@@ -122,13 +154,16 @@ const billDate=(x,t)=>{const d=pdate(x.closed&&x.closed>x.date?x.closed:x.date);
 const sameKind=(i,x)=>x.kind==='card'?isCredit(i):i.kind==='account'&&i.type!=='Loan'&&i.type!=='Fixed deposit';
 const ofBank=(i,x)=>[i.issuer,i.bank,i.name].some(v=>String(v||'').toLowerCase().includes(x.bank.toLowerCase()));
 
+// The credit limit and network that the email gives and the card doesn't have.
+export const missing=(i,x)=>x.kind==='card'?{...(x.limit>0&&!(n(i.limit)>0)?{limit:x.limit}:{}),...(x.network&&(!i.network||i.network==='Other')&&x.network!==i.network?{network:x.network}:{})}:{};
+
 // Where an email's figures could go: `targets` are the possible items, `to` is the suggested one ('new', '' for none, or an id),
-// `why` says why nothing is suggested, and `only` that just the credit limit is new. t is the start of today.
+// `why` says why nothing is suggested, and `only` that nothing but a missing credit limit or network is new. t is the start of today.
 export function suggest(items,x,t){
  const all=items.filter(i=>!i.sample&&sameKind(i,x)),same=all.filter(i=>x.last4?i.last4===x.last4:ofBank(i,x)),blank=x.last4?all.filter(i=>!i.last4):[];
  const mine=same.length>1?same.filter(i=>ofBank(i,x)):same,hit=mine.length===1?mine[0]:null;
  if(!hit){const near=blank.filter(i=>ofBank(i,x));return{targets:same.length?same:blank,to:same.length||near.length>1?'':near.length?near[0].id:'new',why:same.length||near.length>1?'choose':''}}
- const adds=x.limit>0&&!(n(hit.limit)>0),out=why=>({targets:[hit],to:why&&!adds?'':hit.id,why,only:!!why&&adds});
+ const adds=Object.keys(missing(hit,x)).length>0,out=why=>({targets:[hit],to:why&&!adds?'':hit.id,why,only:!!why&&adds});
  if(x.bare)return out('have');
  if(x.kind==='account')return out(hit.mailFor>=x.date?'done':hasFigure(hit.balance)&&!hit.mailFor&&(t-pdate(x.date))/864e5>3?'older':'');
  const on=billDate(x,t);
@@ -137,13 +172,15 @@ export function suggest(items,x,t){
  return out(entered?'done':x.due&&hit.paidFor===ym(pdate(x.due))?'paid':'')}
 
 // Details the email gives, such as the credit limit, that the card doesn't have yet. The bank's payment day replaces the one on the card.
-const fill=(i,x)=>({last4:i.last4||x.last4,...(x.kind==='card'?{limit:n(i.limit)>0||!x.limit?i.limit??'':x.limit,billDay:hasFigure(i.billDay)?i.billDay:x.closed?pdate(x.closed).getDate():'',dueDay:x.due?pdate(x.due).getDate():i.dueDay??''}:{})});
+const fill=(i,x)=>({last4:i.last4||x.last4,...(x.kind==='card'?{limit:i.limit??'',...missing(i,x),billDay:hasFigure(i.billDay)?i.billDay:x.closed?pdate(x.closed).getDate():'',dueDay:x.due?pdate(x.due).getDate():i.dueDay??''}:{})});
 // The item with the email's figures saved. A card goes through enterBill, like the bill form, so reminders treat it as entered.
 // With `only`, or for a card without a bill, the balance and minimum stay as they are.
 export function applyMail(item,x,t,only){
- if(only)return{...item,limit:x.limit};
+ if(only)return{...item,...missing(item,x)};
  if(x.bare)return{...item,...fill(item,x)};
  const o={...item,...fill(item,x),mailFor:x.date};
  return x.kind==='card'?enterBill(o,x.balance,x.minDue,billDate(x,t)):{...o,balance:x.balance}}
-export const newItem=(x,id)=>x.kind==='card'?{id,kind:'card',name:x.bank+(/card/i.test(x.bank)?'':' card'),issuer:x.bank,type:'Credit',network:x.bank==='Discover'?'Discover':x.bank==='American Express'?'Amex':'Other',last4:x.last4}
+// "Chase Freedom Unlimited", or "Chase card" when the emails don't name the card.
+export const cardName=x=>x.product?(x.product.startsWith(x.bank)?'':x.bank+' ')+x.product:x.bank+(/card/i.test(x.bank)?'':' card');
+export const newItem=(x,id)=>x.kind==='card'?{id,kind:'card',name:cardName(x),issuer:x.bank,type:'Credit',network:x.network||'Other',last4:x.last4}
  :{id,kind:'account',name:x.bank+' account',bank:x.bank,type:'Checking / current',last4:x.last4};

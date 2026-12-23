@@ -145,7 +145,7 @@ test('a statement without amounts still offers its card, and a readable bill rep
 });
 
 test('adds only a missing credit limit to a card that is already filled in', () => {
-  const [x] = readAll([autopay(), raised()], today).cards, card = { ...visa, last4: '8765' };
+  const [x] = readAll([autopay(), raised()], today).cards, card = { ...visa, last4: '8765', network: 'Amex' };
   const s = suggest([card], x, today);
   assert.deepEqual([s.to, s.only], ['c1', true]);
   assert.deepEqual(applyMail(card, x, today, true), { ...card, limit: 9000 });
@@ -182,4 +182,40 @@ test('debit cards, bank accounts, other numbers, offers and closed cards are not
 test('an unreadable statement is not listed again next to its card', () => {
   const all = readAll([mail('info6.citi.com', 'Your statement is now available online', 'Account ending in 5555'), mail('info6.citi.com', 'Your card is almost there', 'Cardmember since 2026 Account ending in 5555')], today);
   assert.deepEqual([all.cards.length, all.cards[0].unread, all.unread.length], [1, 'link', 0]);
+});
+
+const only = (...mails) => { const { found, cards } = readAll(mails, today); assert.equal(found.length + cards.length, 1); return [...found, ...cards][0] };
+const kind = (...mails) => { const x = only(...mails); return [x.product, x.network] };
+const paying = name => mail('chase.com', 'Your credit card payment is scheduled', `Thank you for scheduling your credit card payment Account ${name}(...1111) Amount $20.00`);
+
+test('reads the card name and network that an email ties to the card', () => {
+  assert.deepEqual(kind(paying('Chase Freedom Unlimited Visa')), ['Freedom Unlimited', 'Visa']);
+  assert.deepEqual(kind(chase(), paying('Chase Freedom Unlimited Visa')), ['Freedom Unlimited', 'Visa']); // the bill itself doesn't say
+  assert.deepEqual(kind(mail('info6.citi.com', 'Your statement is now available online', 'Access your Citi <sup>®</sup> Double Cash Mastercard <sup>®</sup> statement. Cardmember since 2026 Account ending in 5555')), ['Double Cash', 'Mastercard']);
+  assert.deepEqual(kind(mail('discover.com', 'About your payments', 'This message is about your Discover it card account ending in 2222.')), ['Discover it', 'Discover']);
+  assert.deepEqual(kind(mail('post.applecard.apple', 'Your payment has been received', 'Apple Card Customer: Sam')), ['', 'Mastercard']);
+  const x = only(chase(), paying('Chase Freedom Unlimited Visa')), o = applyMail(newItem(x, 'n1'), x, today);
+  assert.deepEqual([o.name, o.network, o.type], ['Chase Freedom Unlimited', 'Visa', 'Credit']);
+});
+
+test('the sender name counts only when it names a card', () => {
+  const from = name => { const m = mail('info6.citi.com', 'Your card is almost there', 'Cardmember since 2026 Account ending in 5555'); m.payload.headers.find(h => h.name === 'From').value = `${name} <a@info6.citi.com>`; return kind(m) };
+  assert.deepEqual(from('"Citi® Double Cash Card"'), ['Double Cash', '']);
+  assert.deepEqual(from('Citi Double Cash news'), ['', '']);
+});
+
+test('leaves the name and network blank when they are unclear or belong to another card', () => {
+  assert.deepEqual(kind(paying('Chase Credit Card')), ['', '']);
+  assert.deepEqual(kind(chase(), paying('Chase Freedom Unlimited Visa'), paying('Chase Sapphire Preferred Visa')), ['', 'Visa']);
+  const ad = mail('chase.com', 'Your credit card payment is scheduled', 'Account Chase Credit Card (...1111) Amount $20.00 Have you seen the Sapphire Reserve? Visa and Mastercard are trademarks of their owners.');
+  assert.deepEqual(kind(ad), ['', '']);
+  assert.equal(newItem(only(ad), 'n1').name, 'Chase card');
+  assert.equal(newItem(only(ad), 'n1').network, 'Other');
+});
+
+test('a saved card keeps its name and gets only a missing network', () => {
+  const x = only(paying('Chase Freedom Unlimited Visa')), saved = { ...visa, name: 'Mine', last4: '1111', limit: 100, network: 'Other' };
+  assert.deepEqual([suggest([saved], x, today).to, suggest([saved], x, today).only], ['c1', true]);
+  assert.deepEqual(applyMail(saved, x, today, true), { ...saved, network: 'Visa' });
+  assert.equal(suggest([{ ...saved, network: 'Mastercard' }], x, today).to, '');
 });
