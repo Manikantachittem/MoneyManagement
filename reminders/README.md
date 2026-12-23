@@ -1,6 +1,6 @@
 # Payment reminders
 
-Sends one email and one phone notification each morning, from 5 days before a card or loan payment is due through the due date. Everyone who uses the app gets reminders for their own payments. Email is on from their first sign-in, to the confirmed address they sign in with, and phone notifications are on once they allow them on their device. Both can be turned off in the app's settings, and each email links there.
+Sends one email and one phone notification each morning, from 5 days before a card or loan payment is due through the due date. Everyone who uses the app gets reminders for their own payments. Email is on by default, to the confirmed address they registered with, and phone notifications are on once they allow them on their device. Both can be turned off in the app's settings, and each email links there.
 
 Tapping **Mark paid** in the app stops them for that payment. Credit cards with nothing owed, fixed deposits and sample data are left out.
 
@@ -10,7 +10,7 @@ GitHub Actions runs the job (`.github/workflows/reminders.yml`) every hour. Each
 
 1. **Publish the database rules and the site** from this version: `npm run build`, then `firebase deploy`.
 2. **Merge to `main`.** GitHub only runs schedules from the main branch.
-3. **Make a key that can only use the database.** [Create a service account](https://console.cloud.google.com/iam-admin/serviceaccounts/create?project=moneymanagement-233c1) named `reminders` with the role **Cloud Datastore User**. Open it, then *Keys > Add key > Create new key > JSON*. A file downloads.
+3. **Make a key with only the access the job needs.** [Create a service account](https://console.cloud.google.com/iam-admin/serviceaccounts/create?project=moneymanagement-233c1) named `reminders` with two roles: **Cloud Datastore User**, to read payments, and **Firebase Authentication Viewer**, to find people who registered but haven't signed in since reminders were added. Without the second role everyone else still gets reminders. Open it, then *Keys > Add key > Create new key > JSON*. A file downloads.
 4. **Create a separate Gmail account to send from**, so users don't see your own address. Signed in to that account, turn on 2-Step Verification and make an app password at <https://myaccount.google.com/apppasswords>.
 5. **[Add these secrets](https://github.com/Manikantachittem/moneymanagement/settings/secrets/actions)** in GitHub:
 
@@ -27,6 +27,7 @@ GitHub Actions runs the job (`.github/workflows/reminders.yml`) every hour. Each
 
 ## Good to know
 
+- People who haven't signed in since reminders were added get theirs on US Central time. Signing in switches them to their own time zone.
 - This repository is public, so GitHub turns the schedule off after 60 days without any activity in it. Turn it back on from the workflow's page, or make the repository private.
 - The job's logs are public too. They show only counts, never names, amounts or email addresses.
 - Every email comes from `GMAIL_USER`, so everyone who gets one sees that address.
