@@ -3,6 +3,7 @@
 //
 // This repository is public, and so are the logs of its jobs: never print names, amounts, emails or addresses here. Counts only.
 import { FieldPath, FieldValue, Firestore } from '@google-cloud/firestore';
+import { JWT } from 'google-auth-library';
 import nodemailer from 'nodemailer';
 import * as webpush from 'web-push';
 import { toRemind, ymd } from '../src/dues.js';
@@ -42,16 +43,56 @@ async function pushKeys(db) {
   });
 }
 
+// Everyone registered in Firebase Authentication. Needs the "Firebase Authentication Viewer" role.
+export async function registeredUsers(getPage) {
+  const users = [];
+  let pageToken;
+  do {
+    const page = await getPage(pageToken);
+    users.push(...(page.users || []));
+    pageToken = page.users?.length ? page.nextPageToken : undefined;
+  } while (pageToken);
+  return users;
+}
+
+// The app saves where to send reminders when someone signs in. People who registered before it did that have nothing saved,
+// so add them here, as long as their email is confirmed and they have saved payments. They get the default time zone until they sign in.
+async function addRegistered(db, users, known) {
+  const missing = users.filter(u => u.email && u.emailVerified && !u.disabled && !known.has(u.localId));
+  let added = 0;
+  for (let i = 0; i < missing.length; i += 100) {
+    const group = missing.slice(i, i + 100);
+    const vaults = await db.getAll(...group.map(u => db.doc(`vaults/${u.localId}`)), { fieldMask: ['currency'] });
+    for (const [n, vault] of vaults.entries()) {
+      if (!vault.exists) continue;
+      // create() refuses if the person signed in a moment ago, so their own choice always wins.
+      try { await db.doc(`reminders/${group[n].localId}`).create({ email: group[n].email, emailOn: true }); added++; }
+      catch (err) { if (err?.code !== 6) throw err; }
+    }
+  }
+  return added;
+}
+
 const sameEmail = (a, b) => !!a && String(a).toLowerCase() === String(b || '').toLowerCase();
 // Errors that would hit every other email too: a refused sign-in or Gmail's own sending limit.
 const stopsAllEmail = err => err?.code === 'EAUTH' || /\b[45]\.4\.5\b|\b[45]\.7\.0\b|limit|quota/i.test(err?.response || '');
 
 // `sender` is the Gmail address the emails come from. It has no say in who gets them.
 // A test goes only to the account that signs in with `testEmail`, never to other users.
-export async function run({ db, mailer, sender, testEmail, sendPush, url, now = new Date(), test = false, maxEmails = MAX_EMAILS_A_DAY, log = console.log }) {
+export async function run({ db, mailer, sender, testEmail, sendPush, listUsers, url, now = new Date(), test = false, maxEmails = MAX_EMAILS_A_DAY, log = console.log }) {
   const count = { emails: 0, notifications: 0, removed: 0, waiting: 0, failed: 0 };
   const problem = (what, err) => { count.failed++; log(`${what} failed (${err?.statusCode || err?.responseCode || err?.code || err?.name || 'unknown'})`); };
-  const people = (await db.collection('reminders').get()).docs
+  let saved = await db.collection('reminders').get();
+  if (listUsers && !test) {
+    try {
+      const added = await addRegistered(db, await listUsers(), new Set(saved.docs.map(d => d.id)));
+      if (added) { log(`${added} registered users added.`); saved = await db.collection('reminders').get(); }
+    } catch (err) {
+      const status = err?.response?.status || err?.code || err?.name || 'unknown';
+      log(`::warning::Could not read the list of registered users (${status}). ${status === 403 ? 'Give the service account the Firebase Authentication Viewer role. ' : ''}Everyone else still gets reminders.`);
+    }
+  }
+  const people = saved.docs
     .filter(doc => !test || sameEmail(testEmail, doc.data().email));
 
   const tally = db.doc('server/email'), utcDay = now.toISOString().slice(0, 10);
@@ -126,7 +167,11 @@ async function main() {
 
   const vapidDetails = { subject: url, publicKey: keys.publicKey, privateKey: keys.privateKey };
   const sendPush = (sub, body) => webpush.sendNotification(sub, body, { vapidDetails, TTL: 12 * 3600, urgency: 'high', timeout: 20000 });
-  const count = await run({ db, mailer, sender, testEmail: (TEST_EMAIL || '').trim(), sendPush, url, test: TEST === 'true' });
+  const auth = new JWT({ email: account.client_email, key: account.private_key, scopes: ['https://www.googleapis.com/auth/cloud-platform'] });
+  const listUsers = () => registeredUsers(async nextPageToken => (await auth.request({
+    url: `https://identitytoolkit.googleapis.com/v1/projects/${account.project_id}/accounts:batchGet`, params: { maxResults: 500, ...(nextPageToken && { nextPageToken }) }
+  })).data);
+  const count = await run({ db, listUsers, mailer, sender, testEmail: (TEST_EMAIL || '').trim(), sendPush, url, test: TEST === 'true' });
   mailer?.close();
   if (count.failed) process.exitCode = 1;
 }
