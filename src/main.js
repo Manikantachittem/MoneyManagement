@@ -1,7 +1,7 @@
 import "../config.js";
 import "./style.css";
 import {n,ym,ymd,pdate,isCredit,nextDue,daysTo,dues as duesOf} from "./dues.js";
-import {afterEdit,billMissing,enterBill,lastBill} from "./bills.js";
+import {afterEdit,billMissing,needsBill,hasFigure,enterBill,lastBill} from "./bills.js";
 import {leastAmount,recordPayment,undoPayment} from "./pay.js";
 
 const firebase = window.firebase;
@@ -29,7 +29,7 @@ const fdate=d=>d.toLocaleDateString(undefined,{day:'numeric',month:'short',year:
 const items=k=>state.items.filter(i=>i.kind===k);
 const TYPES={card:['Credit','Debit'],account:['Savings','Checking / current','Fixed deposit','Wallet','Loan'],invest:['Stocks','Mutual funds','ETFs','Bonds','Retirement','Crypto','Gold','Real estate','Other']};
 const F={
- card:[{k:'name',l:'Card name',req:1,w:1,ph:'e.g. Travel rewards'},{k:'issuer',l:'Bank or issuer'},{k:'type',l:'Type',opt:TYPES.card},{k:'network',l:'Network',opt:['Visa','Mastercard','RuPay','Amex','Discover','Other']},{k:'last4',l:'Last 4 digits only',t:'last4'},{k:'limit',l:'Credit limit',t:'money',if:'type=Credit'},{k:'balance',l:'Amount owed now',t:'money',if:'type=Credit'},{k:'minDue',l:'Minimum due',t:'money',if:'type=Credit'},{k:'billDay',l:'Billing date, day of the month (1 to 31)',t:'day',if:'type=Credit'},{k:'dueDay',l:'Payment due day (1 to 31)',t:'day',if:'type=Credit'},{k:'note',l:'Note',w:1}],
+ card:[{k:'name',l:'Card name',req:1,w:1,ph:'e.g. Travel rewards'},{k:'issuer',l:'Bank or issuer'},{k:'type',l:'Type',opt:TYPES.card},{k:'network',l:'Network',opt:['Visa','Mastercard','RuPay','Amex','Discover','Other']},{k:'last4',l:'Last 4 digits only',t:'last4'},{k:'limit',l:'Credit limit',t:'money',if:'type=Credit'},{k:'billDay',l:'Billing date, day of the month (1 to 31)',t:'day',if:'type=Credit'},{k:'dueDay',l:'Payment due day (1 to 31)',t:'day',if:'type=Credit'},{k:'note',l:'Note',w:1}],
  account:[{k:'name',l:'Account name',req:1,w:1,ph:'e.g. Main savings'},{k:'bank',l:'Bank'},{k:'type',l:'Type',opt:TYPES.account},{k:'last4',l:'Account last 4 digits',t:'last4'},{k:'balance',l:'Balance (amount owed for a loan)',t:'money'},{k:'rate',l:'Interest rate %',t:'num'},{k:'matures',l:'Matures on',t:'date',if:'type=Fixed deposit'},{k:'minDue',l:'Monthly payment',t:'money',if:'type=Loan'},{k:'dueDay',l:'Payment due day (1 to 31)',t:'day',if:'type=Loan'},{k:'note',l:'Note',w:1}],
  invest:[{k:'name',l:'Holding',req:1,w:1,ph:'e.g. Global index fund'},{k:'type',l:'Type',opt:TYPES.invest},{k:'platform',l:'Platform or broker'},{k:'invested',l:'Amount invested',t:'money'},{k:'value',l:'Current value',t:'money'},{k:'units',l:'Units or quantity',t:'num'},{k:'note',l:'Note',w:1}]};
 const NAME={card:'card',account:'account',invest:'investment'};
@@ -54,8 +54,8 @@ const GRAD={Visa:'linear-gradient(135deg,#0ea5e9,#6366f1)',Mastercard:'linear-gr
 function dueRow(x){const dl=daysTo(x.d,today());const when=x.paid?'Paid':dl===0?'due today':dl===1?'due tomorrow':'in '+dl+' days';
  return `<div class="bill ${x.paid?'paid':''}"><div class="dd ${!x.paid&&!x.info&&dl<=5?'hot':''}">${x.d.getDate()}<small>${esc(x.d.toLocaleDateString(undefined,{month:'short'}))}</small></div><div class="grow"><b>${esc(x.i.name)}</b><span class="sub">${esc(x.what)}${x.i.last4?' ··'+esc(x.i.last4):''} · ${when}</span></div><div class="amt">${x.amt?m(x.amt):''}${x.info?'':`<br><button class="pill" data-paid="${esc(x.i.id)}" data-ym="${ym(x.d)}">${x.paid?'Undo':'Mark paid'}</button>`}</div></div>`}
 
-// Cards whose new bill hasn't been entered yet.
-const billRows=()=>items('card').filter(i=>billMissing(i,today())).map(i=>{const d=lastBill(i,today());return `<div class="bill"><div class="dd">${d.getDate()}<small>${esc(d.toLocaleDateString(undefined,{month:'short'}))}</small></div><div class="grow"><b>${esc(i.name)}</b><span class="sub">New bill${tail(i)} · add its balance and minimum due</span></div><div class="amt"><button class="pill" data-bill="${esc(i.id)}">Enter bill</button></div></div>`}).join('');
+// Cards whose new bill hasn't been entered yet, and new cards with no figures at all.
+const billRows=()=>items('card').filter(i=>needsBill(i,today())).map(i=>{const d=lastBill(i,today());return `<div class="bill">${d?`<div class="dd">${d.getDate()}<small>${esc(d.toLocaleDateString(undefined,{month:'short'}))}</small></div>`:ico('card','p')}<div class="grow"><b>${esc(i.name)}</b><span class="sub">${d?'New bill':'No bill yet'}${tail(i)} · add its balance and minimum due</span></div><div class="amt"><button class="pill" data-bill="${esc(i.id)}">Enter bill</button></div></div>`}).join('');
 function hero(title,big,extra){return `<section class="hero">${big}${extra||''}</section>`}
 
 function vOverview(){const T=totals(),D=dues(),bills=billRows(),nm=who();
@@ -78,10 +78,10 @@ function vList(kind){const L=items(kind),T=totals(),t=today();
  const extra=kind==='account'&&T.loan?`<span class="chip">Loans owed ${m(T.loan,0)}</span>`:kind==='invest'&&T.cost?`<span class="chip">${T.inv>=T.cost?'▲':'▼'} ${m(Math.abs(T.inv-T.cost),0)} on ${m(T.cost,0)} invested</span>`:'';
  const head=hero(cfg[0],`<p class="lbl">${cfg[1]}</p><p class="big">${m(cfg[2],0)}</p>`,extra);
  if(!L.length)return head+`<div class="sheet"><div class="w empty wide"><p style="margin:0">No ${NAME[kind]}s yet.</p><div class="acts"><button class="btn pri" data-add="${kind}">Add your first ${NAME[kind]}</button></div></div></div>`;
- const act=i=>`<div class="acts">${isCredit(i)?`<button class="mini" data-bill="${esc(i.id)}">Enter bill</button>`:''}<button class="mini" data-edit="${esc(i.id)}">Edit</button><button class="mini del" data-del="${esc(i.id)}">Delete</button></div>`;
+ const act=i=>`<div class="acts">${isCredit(i)?`<button class="mini" data-bill="${esc(i.id)}">${needsBill(i,t)?'Enter bill':'Update bill'}</button>`:''}<button class="mini" data-edit="${esc(i.id)}">Edit</button><button class="mini del" data-del="${esc(i.id)}">Delete</button></div>`;
  const nt=i=>i.note?`<span class="sub">${esc(i.note)}</span>`:'';
  if(kind==='card')return head+`<div class="sheet"><div class="w wide"><h2>${L.length} card${L.length>1?'s':''}<button class="pill" data-add="card">+ Add card</button></h2><div class="cards">${L.map(i=>{const c=isCredit(i),day=parseInt(i.dueDay),lim=n(i.limit),b=n(i.balance);
-  return `<div class="cardwrap"><div class="cc" style="background:${GRAD[i.network]||'linear-gradient(135deg,#4f46e5,#7c3aed)'}"><div class="top"><span>${esc(i.issuer||i.name)}</span><span>${esc((i.network||'').toUpperCase())}</span></div><div class="chp"></div><div class="num">•••• ${esc(i.last4||'····')}</div><div class="bt"><div><span>${esc(i.name)}</span>${c?`<b>${m(b)} owed</b>`:'<b>Debit card</b>'}</div>${c&&day?`<div style="text-align:right"><span>Due</span><b>${esc(fdate(nextDue(day,t)))}</b></div>`:''}</div>${c&&lim?`<div><div class="ut"><i style="width:${Math.min(100,b/lim*100)}%"></i></div><span style="font-size:12px;opacity:.85">${pct(b/lim)} of ${m(lim,0)} limit used</span></div>`:''}</div>${nt(i)}${act(i)}</div>`}).join('')}</div></div></div>`;
+  return `<div class="cardwrap"><div class="cc" style="background:${GRAD[i.network]||'linear-gradient(135deg,#4f46e5,#7c3aed)'}"><div class="top"><span>${esc(i.issuer||i.name)}</span><span>${esc((i.network||'').toUpperCase())}</span></div><div class="chp"></div><div class="num">•••• ${esc(i.last4||'····')}</div><div class="bt"><div><span>${esc(i.name)}</span>${c?`<b>${hasFigure(i.balance)?m(b)+' owed':'No bill entered yet'}</b>`:'<b>Debit card</b>'}</div>${c&&day?`<div style="text-align:right"><span>Due</span><b>${esc(fdate(nextDue(day,t)))}</b></div>`:''}</div>${c&&lim?`<div><div class="ut"><i style="width:${Math.min(100,b/lim*100)}%"></i></div><span style="font-size:12px;opacity:.85">${pct(b/lim)} of ${m(lim,0)} limit used</span></div>`:''}</div>${nt(i)}${act(i)}</div>`}).join('')}</div></div></div>`;
  if(kind==='account')return head+`<div class="sheet"><div class="w wide"><h2>${L.length} account${L.length>1?'s':''}<button class="pill" data-add="account">+ Add account</button></h2>${L.map(i=>{const ln=i.type==='Loan',md=pdate(i.matures);
   return `<div class="item" style="flex-wrap:wrap">${ico(ln?'loan':'bank',ln?'r':'g')}<div class="grow"><b>${esc(i.name)}</b><span class="sub">${esc([i.type||'Savings',i.bank].filter(Boolean).join(' · '))}${tail(i)}${i.rate!==''&&i.rate!=null?' · '+esc(n(i.rate))+'%':''}${md?' · matures '+esc(fdate(md)):''}${ln&&n(i.minDue)?' · '+m(n(i.minDue))+'/month':''}</span>${nt(i)}</div><div class="amt" style="color:${ln?'var(--neg)':'inherit'}">${ln?'−':''}${m(n(i.balance))}</div><div style="flex-basis:100%">${act(i)}</div></div>`}).join('')}</div></div>`;
  return head+`<div class="sheet"><div class="w wide"><h2>${L.length} holding${L.length>1?'s':''}<button class="pill" data-add="invest">+ Add investment</button></h2>${L.map(i=>{const g=n(i.value)-n(i.invested),inv=n(i.invested);
@@ -158,14 +158,15 @@ function edit(kind,id){const it=id?state.items.find(i=>i.id===id):{kind};if(!it)
   for(const [k,l] of [['dueDay','Due day'],['billDay','Billing date']]){const v=o[k]??'';if(v!==''&&(v<1||v>31||v%1))return l+' should be a whole number from 1 to 31.'}
   for(const f of F[kind])if(typeof o[f.k]==='string'&&/(\d[ -]?){9,}/.test(o[f.k]))return 'That looks like a full card or account number. Keep only the last 4 digits.';
   delete o.sample;
-  const saved=kind==='card'?afterEdit(id?it:null,o,today()):o;
+  const saved=kind==='card'?afterEdit(it,o,today()):o;
   if(id)swap(saved);else state.items.push(saved);
-  change();toast(id?'Saved':'Added '+o.name)})}
+  change();toast(id?'Saved':'Added '+o.name+(needsBill(saved,today())?'. Tap Enter bill to add its balance':''))})}
 
-// The quick form for a card's new monthly bill. The fields start empty, so last month's figures can't be saved by mistake.
-function billForm(it){const d=lastBill(it,today()),c=v=>v!==''&&v!=null;
+// The only place to enter or correct a card's balance and minimum due. For a new bill the fields start empty, so last month's
+// figures can't be saved by mistake. Otherwise they show what is saved now.
+function billForm(it){const d=lastBill(it,today()),c=hasFigure,fresh=needsBill(it,today()),was=fresh?{}:it;
  const last=[c(it.balance)?m(n(it.balance))+' owed':'',c(it.minDue)?m(n(it.minDue))+' minimum':''].filter(Boolean).join(' · ');
- modal('New bill for '+it.name,`<p class="note">${d?'Bill of '+esc(fdate(d))+'. ':''}${last?'Saved now: '+last+'.':''}</p>${field({k:'balance',l:'Balance on the bill',t:'money'},{})}${field({k:'minDue',l:'Minimum due',t:'money'},{})}`,'Save bill',fd=>{
+ modal((fresh?'New bill for ':'Update bill for ')+it.name,`<p class="note">${d?'Bill of '+esc(fdate(d))+'. ':''}${fresh&&last?'Saved now: '+last+'.':''}</p>${field({k:'balance',l:fresh?'Balance on the bill':'Balance owed now',t:'money'},was)}${field({k:'minDue',l:'Minimum due',t:'money'},was)}`,'Save bill',fd=>{
   const b=String(fd.get('balance')??'').trim(),q=String(fd.get('minDue')??'').trim();
   if(b===''||n(b)<0)return 'Enter the balance on the bill. Use 0 if you owe nothing.';
   if(n(b)>0&&(q===''||n(q)<0))return 'Enter the minimum due. Use 0 if the bill has none.';

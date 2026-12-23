@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { afterEdit, billMissing, billsToEnter, enterBill } from '../src/bills.js';
+import { afterEdit, billMissing, billsToEnter, enterBill, needsBill } from '../src/bills.js';
 import { recordPayment } from '../src/pay.js';
 import { buildMessage, testMessage } from './message.js';
 
@@ -39,14 +39,16 @@ test('leaves out cards with no billing date, debit cards and sample data', () =>
   for (const o of [{ billDay: '' }, { billDay: undefined }, { type: 'Debit' }, { sample: true }, { kind: 'account' }]) assert.equal(asks(o, on(2026, 12, 23)), false);
 });
 
-test('the card form counts only when the figures are new and complete', () => {
-  const day = on(2026, 12, 23), save = (o, old = card) => afterEdit(old, { ...card, ...o }, day).billFor;
-  assert.equal(save({ name: 'New name' }), '2026-11-23');
-  assert.equal(save({ balance: 620 }), '2026-12-23');
-  assert.equal(save({ balance: 620, minDue: '' }), '2026-11-23');
-  assert.equal(save({ balance: 0, minDue: '' }), '2026-12-23');
-  assert.equal(afterEdit(null, { ...card, billFor: undefined }, day).billFor, '2026-12-23'); // a new card with both filled in
-  assert.equal(afterEdit(null, { ...card, billFor: undefined, balance: '', minDue: '' }, day).billFor, undefined);
+test('saving the card form does not count as entering the bill', () => {
+  assert.equal(afterEdit(card, { ...card, name: 'New name', billDay: 22 }, on(2026, 12, 23)).billFor, '2026-11-23');
+});
+
+test('a card with no balance asks for a bill, with or without a billing date', () => {
+  const day = on(2026, 12, 23), added = { kind: 'card', type: 'Credit', name: 'New', billDay: '' };
+  assert.equal(needsBill(afterEdit({ kind: 'card' }, added, day), day), true);
+  assert.equal(needsBill(afterEdit({ kind: 'card' }, { ...added, billDay: 5 }, day), day), true);
+  assert.equal(needsBill(enterBill(added, 0, 0, day), day), false);
+  assert.equal(needsBill({ ...added, type: 'Debit' }, day), false);
 });
 
 test('adding a billing date to an older card asks only if a bill has just come out', () => {
