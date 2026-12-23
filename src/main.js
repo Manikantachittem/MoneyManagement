@@ -1,7 +1,7 @@
 import "../config.js";
 import "./style.css";
 import {n,ym,ymd,pdate,isCredit,nextDue,daysTo,dues as duesOf} from "./dues.js";
-import {fullAmount,leastAmount,suggest,recordPayment,undoPayment} from "./pay.js";
+import {leastAmount,suggest,recordPayment,undoPayment} from "./pay.js";
 
 const firebase = window.firebase;
 
@@ -160,24 +160,24 @@ function edit(kind,id){const it=id?state.items.find(i=>i.id===id):{kind};if(!it)
 
 const swap=o=>{state.items=state.items.map(i=>i.id===o.id?o:i)};
 // Asks what was paid and the latest figures. The payment is taken off the balance as a suggestion, which can be typed over.
-function payForm(it,month){const c=isCredit(it),full=fullAmount(it,month),least=leastAmount(it,month),q=s=>$('#ff').querySelector(s);
+function payForm(it,month){const c=isCredit(it),least=leastAmount(it,month),q=s=>$('#ff').querySelector(s);
  const facts=[it.balance!==''&&it.balance!=null?m(n(it.balance))+' owed':'',least?m(least)+(c?' minimum due':' due this month'):''].filter(Boolean).join(' · ');
  $('#toast').classList.remove('on'); // an Undo pressed now would clash with the figures in this form
- modal('Mark '+it.name+' paid',`${facts?`<p class="note">${facts}</p>`:''}<fieldset class="yn w2"><legend>Did you pay it in full?</legend><label><input type="radio" name="full" value="yes">Yes${full?', '+m(full):''}</label><label><input type="radio" name="full" value="no">No, a different amount</label></fieldset>
- <div class="f one w2" id="pmore" hidden>${field({k:'paid',l:'Amount you paid',t:'money'},{})}<p class="note">Check these against your bank and change them if they differ.</p>${field({k:'balance',l:'Balance owed now',t:'money'},{})}${field({k:'minDue',l:c?'Minimum due now':'Monthly payment',t:'money'},{})}</div>`,'Save payment',fd=>{
-  const pick=fd.get('full'),num=k=>{const v=String(fd.get(k)??'').trim();return v===''?'':n(v)},all=pick==='yes';
-  if(!pick)return 'Choose whether you paid it in full.';
-  const paid=all&&full?full:num('paid'),balance=num('balance'),minDue=num('minDue');
-  if(paid<0||(!all&&!paid))return 'Enter the amount you paid.';
+ modal('Mark '+it.name+' paid',`${facts?`<p class="note">${facts}</p>`:''}${least?`<fieldset class="yn w2"><legend>How much did you pay?</legend><label><input type="radio" name="pick" value="least">${c?'Minimum due':'Monthly payment'}, ${m(least)}</label><label><input type="radio" name="pick" value="other">Other amount</label></fieldset>`:''}
+ <div class="f one w2" id="pmore"${least?' hidden':''}>${field({k:'paid',l:'Amount you paid',t:'money'},{})}<p class="note">Check these against your bank and change them if they differ.</p>${field({k:'balance',l:'Balance owed now',t:'money'},{})}${field({k:'minDue',l:c?'Minimum due now':'Monthly payment',t:'money'},{})}</div>`,'Save payment',fd=>{
+  const pick=least?fd.get('pick'):'other',num=k=>{const v=String(fd.get(k)??'').trim();return v===''?'':n(v)};
+  if(!pick)return 'Choose how much you paid.';
+  const paid=pick==='least'?least:num('paid'),balance=num('balance'),minDue=num('minDue');
+  if(!(paid>0))return 'Enter the amount you paid.';
   if(balance===''&&(c||it.balance))return 'Enter the balance owed now, or 0 if nothing is left.';
   if(minDue<0)return (c?'Minimum due':'Monthly payment')+" can't be less than 0.";
-  const o=recordPayment(it,month,{full:all,paid,balance,minDue});swap(o);change();
+  const o=recordPayment(it,month,{paid,balance,minDue});swap(o);change();
   toast(o.paidFor===month?'Marked '+it.name+' paid':'Saved. Still due: '+money(least-paid)+(c?' short of the minimum':' left this month'),()=>swap(it))});
- const typed=new Set(),show=()=>{const pick=q('[name=full]:checked');if(!pick)return;const all=pick.value==='yes';$('#fnote').textContent='';
-  q('#pmore').hidden=false;q('[name=paid]').closest('label').hidden=all&&!!full;
-  const s=suggest(it,all&&full?full:q('[name=paid]').value);for(const k of ['balance','minDue'])if(!typed.has(k))q(`[name=${k}]`).value=s[k]};
- for(const el of $('#ff').querySelectorAll('[name=full]'))el.onchange=show;
- q('[name=paid]').oninput=show;
+ const typed=new Set(),show=()=>{const pick=q('[name=pick]:checked');if(least&&!pick)return;const min=!!pick&&pick.value==='least';$('#fnote').textContent='';
+  q('#pmore').hidden=false;q('[name=paid]').closest('label').hidden=min;
+  const s=suggest(it,min?least:q('[name=paid]').value);for(const k of ['balance','minDue'])if(!typed.has(k))q(`[name=${k}]`).value=s[k]};
+ for(const el of $('#ff').querySelectorAll('[name=pick]'))el.onchange=show;
+ q('[name=paid]').oninput=show;show();
  for(const k of ['balance','minDue'])q(`[name=${k}]`).oninput=()=>typed.add(k)}
 
 function sampleData(){const t=today(),dd=k=>(t.getDate()+k-1)%28+1,fd=new Date(t);fd.setDate(fd.getDate()+45);

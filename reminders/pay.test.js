@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { dues, toRemind } from '../src/dues.js';
-import { fullAmount, leastAmount, recordPayment, suggest, undoPayment } from '../src/pay.js';
+import { leastAmount, recordPayment, suggest, undoPayment } from '../src/pay.js';
 
 const card = { kind: 'card', type: 'Credit', name: 'Visa', balance: 500, minDue: 25, dueDay: 28 };
 const loan = { kind: 'account', type: 'Loan', name: 'Car loan', balance: 6200, minDue: 310, dueDay: 28 };
 const day = new Date(2026, 11, 25), next = new Date(2027, 0, 25), YM = '2026-12';
-const pay = (i, paid, full = false, latest = {}) => recordPayment(i, YM, { full, paid, ...suggest(i, paid), ...latest });
+const pay = (i, paid, latest = {}) => recordPayment(i, YM, { paid, ...suggest(i, paid), ...latest });
 
 test('takes the payment off the balance', () => {
   assert.deepEqual(suggest(card, 500), { balance: 0, minDue: 0 });
@@ -18,13 +18,13 @@ test('takes the payment off the balance', () => {
 });
 
 test('uses the balance the person typed as it is', () => {
-  const o = pay(card, 100, false, { balance: 450, minDue: 30 });
+  const o = pay(card, 100, { balance: 450, minDue: 30 });
   assert.equal(o.balance, 450);
   assert.equal(o.minDue, 30);
 });
 
 test('a card paid in full shows as paid, then has nothing due next month', () => {
-  const o = pay(card, fullAmount(card, YM), true);
+  const o = pay(card, 500);
   assert.equal(toRemind([o], day).length, 0);
   assert.equal(dues([o], day)[0].paid, true);
   assert.equal(dues([o], day)[0].amt, 500);
@@ -38,6 +38,7 @@ test('at least the minimum stops reminders, less does not', () => {
   assert.equal(toRemind([less], day)[0].amt, 15);
   assert.equal(toRemind([pay(less, 15)], day).length, 0);
   assert.equal(pay(card, 25).lastPay.paid, 25);
+  assert.equal(pay({ ...card, balance: 20 }, 20).paidFor, YM); // cleared, though the minimum was 25
 });
 
 test('a card with no minimum counts any payment', () => {
@@ -57,7 +58,7 @@ test('adds up part payments on a loan for that month only', () => {
 });
 
 test('a loan that has been paid off stops coming up', () => {
-  const o = pay({ ...loan, balance: 310 }, 310, true);
+  const o = pay({ ...loan, balance: 200 }, 200);
   assert.equal(dues([o], day)[0].paid, true);
   assert.equal(dues([o], next).length, 0);
 });
