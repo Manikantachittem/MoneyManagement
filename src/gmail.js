@@ -5,7 +5,7 @@ const SCOPE='https://www.googleapis.com/auth/gmail.readonly',API='https://gmail.
 // One client ID for each Firebase project. These are public by design. A site without one doesn't offer Gmail at all.
 // Setup: README.md > Filling in balances from Gmail
 const CLIENTS={
- 'affable-tangent-466122-f1':'', // dev
+ 'affable-tangent-466122-f1':'574008897923-0jbjqu21p2fsa57863oqhok3mcauegqe.apps.googleusercontent.com', // dev
  'bubbly-sentinel-467818-e6':'', // qa
  'moneymanagement-233c1':'' // production
 };
