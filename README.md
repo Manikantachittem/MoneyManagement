@@ -8,22 +8,30 @@ A private, single-page tracker for credit and debit cards, bank accounts, loans 
 - Investment gain/loss
 - Backup and restore as JSON text
 - Email + password sign-in; each login sees only its own data (Firestore security rules)
+- New email sign-ups must confirm their address through a link before they can see or save any data; the sign-up form also rejects malformed, test, typo'd and disposable addresses
 
 It stores only the last 4 digits of any card or account and refuses anything that looks like a full number. Never store CVVs, PINs or passwords.
 
 ## Setup (about 10 minutes)
 
-1. **Create a Firebase project** at <https://console.firebase.google.com> (you can pick an existing Google Cloud project). The free Spark plan is enough.
+1. Install **Node.js 20.19+** (or 22.12+) and create a Firebase project at <https://console.firebase.google.com> (you can pick an existing Google Cloud project). The free Spark plan is enough.
 2. **Turn on sign-in:** *Build > Authentication > Get started > Sign-in method*, enable **Email/Password**.
 3. **Create the database:** *Build > Firestore Database > Create database*, choose a location near you, start in **production mode**.
 4. **Add the security rules:** in *Firestore > Rules*, replace everything with the contents of [`firestore.rules`](firestore.rules) and click *Publish*.
 5. **Register the web app:** *Project settings > General > Your apps > Add app > Web (</>)*. Copy the `firebaseConfig` values into [`config.js`](config.js).
    These values are public by design. **Never** put a service-account key in the app.
-6. **Host it** (free) with Firebase Hosting:
+6. **Install dependencies and run locally:**
+   ```sh
+   npm install
+   npm run dev
+   ```
+   Vite serves the app locally. Use `npm run build` to create the production files in `dist/`.
+7. **Host it** (free) with Firebase Hosting:
    ```sh
    npm install -g firebase-tools
    firebase login
    firebase use --add          # pick your project
+   npm run build
    firebase deploy             # deploys hosting + firestore rules
    ```
    Your app will be at `https://<project-id>.web.app`. That domain is already allowed for sign-in. If you host elsewhere, add the domain under *Authentication > Settings > Authorized domains*.
