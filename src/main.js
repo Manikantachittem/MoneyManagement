@@ -182,7 +182,9 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
   try{navigator.clipboard.writeText(txt).then(()=>toast('Backup copied'),show)}catch(err){show()}}
  else if(d.act==='restore')modal('Restore from backup','<p>Paste a backup you copied earlier. It replaces everything here now.</p><label class="w2">Backup text<textarea name="b"></textarea></label>','Restore',fd=>{let o;try{o=JSON.parse(String(fd.get('b')))}catch(err){return 'That text is not a valid backup.'}if(!o||!Array.isArray(o.items))return 'That text is not a valid backup.';const old=state;state=normalize(o);change();toast('Backup restored',()=>{state=old})});
  else if(d.act==='wipe')modal('Delete all data?','<p>This removes every card, account and investment. You can undo for a few seconds afterwards.</p>','Delete everything',()=>{const old=state.items;state.items=[];change();toast('All data deleted',()=>{state.items=old})},true)});
-window.addEventListener('hashchange',render);
+window.addEventListener('hashchange',()=>{render();openFromEmail()});
+// Reminder emails link to #reminders so people can turn them off. It opens once they are signed in.
+function openFromEmail(){if(location.hash!=='#reminders'||mode!=='sb')return;history.replaceState(null,'','#overview');openSettings();setTimeout(()=>$('#rem')?.scrollIntoView({block:'center'}),50)}
 window.addEventListener('offline',showOffline);
 window.addEventListener('online',()=>{showOffline();if(mode==='loading'&&sbUser)openVault()});
 
@@ -190,7 +192,7 @@ function fallback(msg){try{const s=localStorage.getItem(LK);state=normalize(s?JS
 render();
 const CFG=window.MONEY_CONFIG||{};let auth=null,fs=null,sbUser=null;
 const vaultRef=()=>fs.collection('vaults').doc(sbUser.uid);
-async function sbLoad(){const snap=await vaultRef().get();state=normalize(snap.exists?snap.data():null);savedVer=ver;mode='sb';banner='';st('Saved');render();loadReminders()}
+async function sbLoad(){const snap=await vaultRef().get();state=normalize(snap.exists?snap.data():null);savedVer=ver;mode='sb';banner='';st('Saved');render();openFromEmail();loadReminders()}
 async function sbSave(body){await vaultRef().set({...body,updatedAt:new Date().toISOString()})}
 function openVault(){loadMsg='';sbLoad().catch(x=>{console.error(x);loadMsg="Couldn't load your data: "+(x.message||'unknown error');render()})}
 

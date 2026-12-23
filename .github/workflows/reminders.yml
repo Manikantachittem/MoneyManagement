@@ -3,13 +3,13 @@
 name: Payment reminders
 on:
   schedule:
-    # Several tries each morning, because GitHub can delay or skip a run. Each reminder still goes out once a day.
-    - cron: '17 8-13 * * *'
-      timezone: America/Chicago
+    # Every hour, so it is morning somewhere for each user, and a delayed or skipped run is made up by the next one.
+    # The job only sends from 8 AM to 9 PM in each person's own time zone, and only once a day.
+    - cron: '17 * * * *'
   workflow_dispatch:
     inputs:
       test:
-        description: Send a test email and notification now
+        description: Send a test email and notification to the TEST_EMAIL account only
         type: boolean
         default: true
 permissions:
@@ -34,5 +34,5 @@ jobs:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
-          REMINDER_EMAILS: ${{ secrets.REMINDER_EMAILS }}
+          TEST_EMAIL: ${{ secrets.TEST_EMAIL }}
           TEST: ${{ inputs.test }}

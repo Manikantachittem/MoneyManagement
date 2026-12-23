@@ -60,3 +60,10 @@ test('only calls real push services', () => {
   assert.ok(!isPushService('http://web.push.apple.com/abc'));
   assert.ok(!isPushService('https://169.254.169.254/'));
 });
+
+test('keeps long names inside the push size limit', () => {
+  const day = on(2026, 12, 27), many = Array.from({ length: 50 }, () => ({ ...card, name: '長'.repeat(500) }));
+  const msg = buildMessage(toRemind(many, day), day, 'USD', 'https://x.web.app/');
+  assert.ok(Buffer.byteLength(pushPayload(msg, 'https://x.web.app/')) < 3500);
+  assert.ok(msg.text.includes('https://x.web.app/#reminders'));
+});

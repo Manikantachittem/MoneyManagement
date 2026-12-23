@@ -1,32 +1,35 @@
 # Payment reminders
 
-Sends one email and one phone notification each morning, from 5 days before a card or loan payment is due through the due date. Tapping **Mark paid** in the app stops them for that payment. Credit cards with nothing owed, fixed deposits and sample data are left out.
+Sends one email and one phone notification each morning, from 5 days before a card or loan payment is due through the due date. Everyone who uses the app gets reminders for their own payments. Email is on from their first sign-in, to the confirmed address they sign in with, and phone notifications are on once they allow them on their device. Both can be turned off in the app's settings, and each email links there.
 
-GitHub Actions runs the job (`.github/workflows/reminders.yml`) shortly after 8 AM US Central and tries again each hour until 1 PM in case GitHub skips a run. You still get each reminder only once a day. It needs no paid Firebase plan.
+Tapping **Mark paid** in the app stops them for that payment. Credit cards with nothing owed, fixed deposits and sample data are left out.
+
+GitHub Actions runs the job (`.github/workflows/reminders.yml`) every hour. Each person gets theirs at the first run after 8 AM in their own time zone, once a day. If GitHub skips a run, the next one catches up, until 9 PM. It needs no paid Firebase plan.
 
 ## Setup (once)
 
 1. **Publish the database rules and the site** from this version: `npm run build`, then `firebase deploy`.
 2. **Merge to `main`.** GitHub only runs schedules from the main branch.
 3. **Make a key that can only use the database.** [Create a service account](https://console.cloud.google.com/iam-admin/serviceaccounts/create?project=moneymanagement-233c1) named `reminders` with the role **Cloud Datastore User**. Open it, then *Keys > Add key > Create new key > JSON*. A file downloads.
-4. **Make a Gmail app password** at <https://myaccount.google.com/apppasswords>. Your Google account needs 2-Step Verification turned on.
+4. **Create a separate Gmail account to send from**, so users don't see your own address. Signed in to that account, turn on 2-Step Verification and make an app password at <https://myaccount.google.com/apppasswords>.
 5. **[Add these secrets](https://github.com/Manikantachittem/moneymanagement/settings/secrets/actions)** in GitHub:
 
    | Name | Value |
    | --- | --- |
    | `FIREBASE_SERVICE_ACCOUNT` | Everything inside the downloaded JSON file |
-   | `GMAIL_USER` | The Gmail address that sends the reminders |
-   | `GMAIL_APP_PASSWORD` | The 16-letter app password |
-   | `REMINDER_EMAILS` | Optional. Sign-in addresses allowed to get emails, separated by commas. Without it, only `GMAIL_USER` gets them |
+   | `GMAIL_USER` | The new Gmail address. It only sends; it doesn't decide who gets reminders |
+   | `GMAIL_APP_PASSWORD` | The 16-letter app password from that account |
+   | `TEST_EMAIL` | The address you sign in to the app with. Test runs go only there |
 
    Delete the JSON file afterwards. Never commit these or paste them in a chat.
-6. **Run it once:** [Payment reminders](https://github.com/Manikantachittem/moneymanagement/actions/workflows/reminders.yml) > *Run workflow*. A test email arrives if you have signed in to the new version at least once.
+6. **Run it once:** [Payment reminders](https://github.com/Manikantachittem/moneymanagement/actions/workflows/reminders.yml) > *Run workflow*. The test goes only to the `TEST_EMAIL` account, once it has signed in to the app.
 7. **Turn on notifications on the iPhone:** open My money from the Home Screen, sign in, tap the round button at the top right, then *Notifications on this device > Turn on*. Run the workflow again to get a test notification.
 
 ## Good to know
 
 - This repository is public, so GitHub turns the schedule off after 60 days without any activity in it. Turn it back on from the workflow's page, or make the repository private.
 - The job's logs are public too. They show only counts, never names, amounts or email addresses.
-- Email goes only to the addresses you allow, because anyone can sign up on the site.
+- Every email comes from `GMAIL_USER`, so everyone who gets one sees that address.
+- The job sends at most 240 emails a day. Gmail allows about 500 and then blocks the account from sending for up to 24 hours, and a new account may be allowed fewer. Emails over the limit wait for the next run, and any still waiting at 9 PM are skipped that day. For more users, switch to an email service.
 
 Run the tests with `npm ci && npm test` in this folder.

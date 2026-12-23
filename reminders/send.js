@@ -9,6 +9,9 @@ import { toRemind, ymd } from '../src/dues.js';
 import { buildMessage, pushPayload, testMessage } from './message.js';
 
 const FROM_HOUR = 8, TO_HOUR = 21; // local time, so a late run never wakes anyone
+// A personal Gmail account can send about 500 emails in 24 hours and is locked for up to a day after that.
+// Two of these days can fall within 24 hours, so this is just under half.
+const MAX_EMAILS_A_DAY = 240;
 const DEFAULT_TZ = 'America/Chicago';
 // The push address comes from the browser, so only ever call the real push services.
 const PUSH_HOSTS = /(^|\.)(push\.apple\.com|fcm\.googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com)$/;
@@ -39,16 +42,31 @@ async function pushKeys(db) {
   });
 }
 
-export async function run({ db, mailer, mailFrom, mailTo, sendPush, url, now = new Date(), test = false, log = console.log }) {
-  const count = { emails: 0, notifications: 0, removed: 0, failed: 0 };
-  const problem = (what, err) => { count.failed++; log(`${what} failed (${err?.statusCode || err?.responseCode || err?.code || err?.name || 'unknown'})`); };
-  const people = await db.collection('reminders').get();
+const sameEmail = (a, b) => !!a && String(a).toLowerCase() === String(b || '').toLowerCase();
+// Errors that would hit every other email too: a refused sign-in or Gmail's own sending limit.
+const stopsAllEmail = err => err?.code === 'EAUTH' || /\b[45]\.4\.5\b|\b[45]\.7\.0\b|limit|quota/i.test(err?.response || '');
 
-  for (const doc of people.docs) {
+// `sender` is the Gmail address the emails come from. It has no say in who gets them.
+// A test goes only to the account that signs in with `testEmail`, never to other users.
+export async function run({ db, mailer, sender, testEmail, sendPush, url, now = new Date(), test = false, maxEmails = MAX_EMAILS_A_DAY, log = console.log }) {
+  const count = { emails: 0, notifications: 0, removed: 0, waiting: 0, failed: 0 };
+  const problem = (what, err) => { count.failed++; log(`${what} failed (${err?.statusCode || err?.responseCode || err?.code || err?.name || 'unknown'})`); };
+  const people = (await db.collection('reminders').get()).docs
+    .filter(doc => !test || sameEmail(testEmail, doc.data().email));
+
+  const tally = db.doc('server/email'), utcDay = now.toISOString().slice(0, 10);
+  const used = (await tally.get()).data();
+  let sentToday = used?.day === utcDay ? used.count : 0, emailOpen = !!mailer;
+
+  for (const doc of people) {
     const person = doc.data(), ref = doc.ref;
     try {
       const { today, hour } = localNow(person.tz, now), day = ymd(today);
       if (!test && (hour < FROM_HOUR || hour >= TO_HOUR)) continue;
+      // The database rules only accept the confirmed address that the person signs in with.
+      const wantsEmail = !!mailer && person.emailOn !== false && !!person.email && (test || person.lastEmail !== day);
+      const devices = Object.entries(person.devices || {}).filter(([, d]) => isPushService(d?.endpoint) && (test || d.last !== day));
+      if (!wantsEmail && !devices.length) continue;
 
       let msg = testMessage(url);
       if (!test) {
@@ -58,18 +76,17 @@ export async function run({ db, mailer, mailFrom, mailTo, sendPush, url, now = n
         msg = buildMessage(payments, today, vault.currency || 'USD', url);
       }
 
-      // Anyone can sign up on the site, so mail only goes to the addresses listed in this job's settings.
-      if (mailer && person.emailOn !== false && mailTo.includes(String(person.email || '').toLowerCase()) && (test || person.lastEmail !== day)) {
+      if (wantsEmail && (!emailOpen || sentToday >= maxEmails)) count.waiting++;
+      else if (wantsEmail) {
         try {
-          await mailer.sendMail({ from: { name: 'My money', address: mailFrom }, to: person.email, subject: msg.title, text: msg.text, html: msg.html });
-          count.emails++;
+          await mailer.sendMail({ from: { name: 'My money', address: sender }, to: { name: '', address: person.email }, subject: msg.title, text: msg.text, html: msg.html });
+          count.emails++; sentToday++;
+          await tally.set({ day: utcDay, count: sentToday });
           if (!test) await ref.update({ lastEmail: day });
-        } catch (err) { problem('Email', err); }
+        } catch (err) { problem('Email', err); if (stopsAllEmail(err)) emailOpen = false; }
       }
 
-      for (const [id, device] of Object.entries(person.devices || {})) {
-        if (!test && device?.last === day) continue;
-        if (!isPushService(device?.endpoint)) continue;
+      for (const [id, device] of devices) {
         try {
           await sendPush({ endpoint: device.endpoint, keys: device.keys }, pushPayload(msg, url));
           count.notifications++;
@@ -82,12 +99,14 @@ export async function run({ db, mailer, mailFrom, mailTo, sendPush, url, now = n
       }
     } catch (err) { problem('One account', err); }
   }
+  if (test && !people.length) log('::warning::Nobody to test with. Set the TEST_EMAIL secret to the address you sign in to the app with, and sign in there once.');
+  if (count.waiting) log(`::warning::${count.waiting} emails are held back by the email limit or an email error. The next hourly run tries again.`);
   log(`${test ? 'Test: ' : ''}${count.emails} emails and ${count.notifications} notifications sent, ${count.removed} old devices removed, ${count.failed} failed.`);
   return count;
 }
 
 async function main() {
-  const { FIREBASE_SERVICE_ACCOUNT, GMAIL_USER, GMAIL_APP_PASSWORD, REMINDER_EMAILS, TEST } = process.env;
+  const { FIREBASE_SERVICE_ACCOUNT, GMAIL_USER, GMAIL_APP_PASSWORD, TEST_EMAIL, TEST } = process.env;
   if (!FIREBASE_SERVICE_ACCOUNT) {
     console.log('::warning::Reminders are not set up yet. Add the secrets listed in reminders/README.md.');
     process.exitCode = TEST === 'true' ? 1 : 0;
@@ -99,16 +118,16 @@ async function main() {
   const url = `https://${account.project_id}.web.app/`;
   const keys = await pushKeys(db);
 
-  const mailFrom = (GMAIL_USER || '').trim();
-  const mailer = mailFrom && GMAIL_APP_PASSWORD
-    ? nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: mailFrom, pass: GMAIL_APP_PASSWORD.replace(/\s/g, '') } })
+  const sender = (GMAIL_USER || '').trim();
+  const mailer = sender && GMAIL_APP_PASSWORD
+    ? nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, pool: true, maxConnections: 1, secure: true, auth: { user: sender, pass: GMAIL_APP_PASSWORD.replace(/\s/g, '') } })
     : null;
   if (!mailer) console.log('::warning::Email is not set up, so only phone notifications are sent.');
-  const mailTo = (REMINDER_EMAILS || mailFrom).toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
 
   const vapidDetails = { subject: url, publicKey: keys.publicKey, privateKey: keys.privateKey };
   const sendPush = (sub, body) => webpush.sendNotification(sub, body, { vapidDetails, TTL: 12 * 3600, urgency: 'high', timeout: 20000 });
-  const count = await run({ db, mailer, mailFrom, mailTo, sendPush, url, test: TEST === 'true' });
+  const count = await run({ db, mailer, sender, testEmail: (TEST_EMAIL || '').trim(), sendPush, url, test: TEST === 'true' });
+  mailer?.close();
   if (count.failed) process.exitCode = 1;
 }
 
