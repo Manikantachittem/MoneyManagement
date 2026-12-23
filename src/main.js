@@ -65,13 +65,13 @@ function vOverview(){const T=totals(),D=dues(),bills=billRows(),nm=who();
  if(!state.items.length)return hero(greet,`<p class="lbl">Net worth</p><p class="big">${m(0,0)}</p>`)+`<div class="sheet"><div class="w empty wide"><h2>Let's add your money</h2><p style="margin:0">Add your cards, bank accounts and investments to see your net worth, what's due and where your money sits.</p><div class="acts"><button class="btn pri" data-add="card">Add a card</button><button class="btn" data-add="account">Add an account</button><button class="btn" data-add="invest">Add an investment</button></div><p class="note">Want to look around first? <button class="link" data-act="sample">Load sample data</button></p></div></div>`;
  const A=Object.entries(T.al).sort((a,b)=>b[1]-a[1]),tot=A.reduce((s,e)=>s+e[1],0),gain=T.inv-T.cost;
  let acc=0;const ring=A.map(([k,v],x)=>{const a=acc;acc+=v/tot*100;return `${PAL[x%PAL.length]} ${a}% ${acc}%`}).join(',');
- const cc=items('card').filter(c=>isCredit(c)&&n(c.limit)>0),lim=cc.reduce((s,c)=>s+n(c.limit),0),bal=cc.reduce((s,c)=>s+n(c.balance),0);
+ const cards=items('card').filter(isCredit),cc=cards.filter(c=>n(c.limit)>0),lim=cc.reduce((s,c)=>s+n(c.limit),0),bal=cc.reduce((s,c)=>s+n(c.balance),0);
  const hold=state.items.filter(i=>(i.kind==='invest')||(i.kind==='account'&&i.type!=='Loan')).map(i=>({i,v:n(i.kind==='invest'?i.value:i.balance)})).filter(h=>h.v>0).sort((a,b)=>b.v-a.v).slice(0,5);
  const meter=(b,l)=>`<div class="mt"><i class="${b/l>.3?'hot':''}" style="width:${Math.min(100,b/l*100)}%"></i></div>`;
  return hero(greet,`<p class="lbl">Net worth</p><p class="big">${m(T.net,0)}</p>`,(T.cost?`<span class="chip">${gain>=0?'▲':'▼'} ${m(Math.abs(gain),0)} on investments (${pct(gain/T.cost)})</span>`:'')+`<div class="trio"><div><span>Cash and deposits</span><b>${m(T.cash,0)}</b></div><div><span>Investments</span><b>${m(T.inv,0)}</b></div><div><span>You owe</span><b>${m(T.debt,0)}</b></div></div>`)+`<div class="sheet">
  <div class="w"><h2>Coming up</h2>${bills}${bills?mailLink('Fill these in from Gmail'):''}${D.length?D.slice(0,6).map(dueRow).join(''):bills?'':'<p class="note" style="margin:0">Add a payment due day to a credit card or loan and it shows up here.</p>'}${remindPrompt(D)}</div>
  ${tot?`<div class="w"><h2>Where it sits <span class="sub">${esc(mk(tot))} in assets</span></h2><div class="donut"><div class="ring" role="img" aria-label="${esc(A.map(([k,v])=>k+' '+pct(v/tot)).join(', '))}" style="background:conic-gradient(${ring})"><i><b>${esc(mk(tot))}</b>assets</i></div><ul class="lg">${A.map(([k,v],x)=>`<li><s style="background:${PAL[x%PAL.length]}"></s>${esc(k)}<em>${pct(v/tot)}</em></li>`).join('')}</ul></div></div>`:''}
- ${cc.length?`<div class="w"><h2>Credit card use <a href="#cards">See cards</a></h2><div class="row"><div class="t"><b>All cards</b><span>${pct(bal/lim)} · ${m(bal,0)} of ${m(lim,0)}</span></div>${meter(bal,lim)}</div>${cc.map(c=>`<div class="row"><div class="t"><span>${esc(c.name)}${tail(c)}</span><span>${pct(n(c.balance)/n(c.limit))}</span></div>${meter(n(c.balance),n(c.limit))}</div>`).join('')}<p class="note">Bars turn red above 30% of the limit, a level many lenders watch.</p></div>`:''}
+ ${cards.length?`<div class="w"><h2>Credit card use <a href="#cards">See cards</a></h2>${cc.length?`<div class="row"><div class="t"><b>${cc.length<cards.length?'Cards with a limit':'All cards'}</b><span>${pct(bal/lim)} · ${m(bal,0)} of ${m(lim,0)}</span></div>${meter(bal,lim)}</div>`:''}${cards.map(c=>n(c.limit)>0?`<div class="row"><div class="t"><span>${esc(c.name)}${tail(c)}</span><span>${pct(n(c.balance)/n(c.limit))}</span></div>${meter(n(c.balance),n(c.limit))}</div>`:`<div class="row"><div class="t nl"><span>${esc(c.name)}${tail(c)}<span class="sub">${hasFigure(c.balance)?m(n(c.balance))+' owed':'No bill entered yet'}</span></span><button class="pill" data-limit="${esc(c.id)}">Add limit</button></div></div>`).join('')}<p class="note">${cc.length<cards.length?'Add a card\'s credit limit to see how much of it you use. ':''}${cc.length?'Bars turn red above 30% of the limit, a level many lenders watch.':''}</p></div>`:''}
  ${hold.length?`<div class="w"><h2>Top holdings <a href="#investments">See all</a></h2>${hold.map(h=>`<div class="item">${ico(h.i.kind==='invest'?'chart':'bank',h.i.kind==='invest'?'p':'g')}<div class="grow"><b>${esc(h.i.name)}</b><span class="sub">${esc(h.i.type||'')}</span></div><div class="amt">${m(h.v,0)}</div></div>`).join('')}</div>`:''}
  </div>`}
 
@@ -175,6 +175,9 @@ function billForm(it){const d=lastBill(it,today()),c=hasFigure,fresh=needsBill(i
   if(n(q)>n(b))return 'The minimum due is more than the balance. Check both amounts.';
   swap(enterBill(it,n(b),n(q),today()));change();toast('Bill saved for '+it.name+(n(b)>0&&n(q)===0?'. No minimum due, so no payment reminders for it':''),()=>swap(it))})}
 
+function limitForm(it){modal('Credit limit for '+it.name,field({k:'limit',l:'Credit limit',t:'money'},it),'Save limit',fd=>{const v=n(fd.get('limit'));if(!(v>0))return 'Enter the credit limit. It is on your statement or in your bank\'s app.';
+ const cur=state.items.find(i=>i.id===it.id);if(!cur)return;swap({...cur,limit:v});change();toast('Limit saved for '+cur.name,()=>swap(cur))});$('#ff').classList.add('one')}
+
 // Filling in balances from Gmail. Offered only where a Google client ID is set up (src/gmail.js) and someone is signed in.
 const hasMail=()=>mode==='sb'&&!!gmailClient(CFG);
 const mailLink=t=>hasMail()?`<p class="note" style="margin:0 0 10px"><button type="button" class="link" data-act="gmail">${t}</button></p>`:'';
@@ -195,14 +198,14 @@ function gmailResults({found,unread}){const t=today(),usd=state.currency==='USD'
  const rows=found.map(x=>({x,...suggest(state.items,x,t)}));
  const row=({x,targets,to,why},k)=>{const c=x.kind==='card',now=targets.length===1&&to!=='new'?targets[0]:null,usds=v=>esc(new Intl.NumberFormat(undefined,{style:'currency',currency:'USD'}).format(v));
   return `<div class="gr"><div class="t"><b>${esc(x.bank)} ··${esc(x.last4)}</b><b>${usds(x.balance)}</b></div><span class="sub">${c?`${usds(x.minDue)} minimum${x.due?' · due '+d(x.due):''} · ${x.closed?'statement of '+d(x.closed):'emailed '+d(x.date)}`:`Available balance on ${d(x.date)}`}</span>${now&&hasFigure(now.balance)?`<span class="sub">Saved now: ${m(n(now.balance))}</span>`:''}${why?`<span class="sub">${WHY[why]}</span>`:''}
-  <label>Save to<select name="to${k}"><option value="">Don't save</option>${targets.map(i=>`<option value="${esc(i.id)}"${i.id===to?' selected':''}>${esc(i.name)}${tail(i)}</option>`).join('')}${why==='choose'||to==='new'||!targets.some(i=>i.last4===x.last4)?`<option value="new"${to==='new'?' selected':''}>Add as a new ${c?'card':'account'}</option>`:''}</select></label></div>`};
+  <label>Save to<select name="to${k}"><option value="">Don't save</option>${targets.map(i=>`<option value="${esc(i.id)}"${i.id===to?' selected':''}>${esc(i.name)}${tail(i)}</option>`).join('')}${why==='choose'||to==='new'||!targets.some(i=>i.last4===x.last4)?`<option value="new"${to==='new'?' selected':''}>Add as a new ${c?'card':'account'}</option>`:''}</select></label>${c?`<label data-if="to${k}=new">Credit limit (optional, not in the email)<input name="limit${k}" type="number" min="0" step="any" inputmode="decimal"></label>`:''}</div>`};
  const none=unread.length?`<div><b>Not read, enter these by hand</b><ul class="gl">${unread.map(x=>`<li>${esc(x.bank)}${x.last4?' ··'+esc(x.last4):''}, ${d(x.date)}: ${UNREAD[x.unread]}</li>`).join('')}</ul></div>`:'';
  modal(found.length?'Check before saving':'No balances found',`<div class="set">${found.length?usd?`<p class="note">These are the amounts on the day of each email. Payments and purchases since then aren't included.</p>`:`<p>These amounts are in US dollars, but your app shows ${esc(state.currency)}. Change the currency in Settings to USD to save them.</p>`:`<p>${unread.length?'Your banks sent statements, but none of them could be read.':`There are no statement or balance emails from the supported banks in the last ${DAYS} days of this Gmail account.`}</p>`}${rows.map(row).join('')}${none}</div>`,found.length&&usd?'Save':'Done',!found.length||!usd?()=>{}:fd=>{
-  const old=state.items,picked=rows.map(({x,targets},k)=>({x,to:String(fd.get('to'+k)||''),targets})).filter(p=>p.to==='new'||p.targets.some(i=>i.id===p.to));
+  const old=state.items,picked=rows.map(({x,targets},k)=>({x,to:String(fd.get('to'+k)||''),limit:n(fd.get('limit'+k)),targets})).filter(p=>p.to==='new'||p.targets.some(i=>i.id===p.to));
   const used=picked.map(p=>p.to).filter(v=>v!=='new');
   if(!picked.length)return 'Nothing is chosen to save.';
   if(new Set(used).size<used.length)return 'Two emails are set to save to the same place. Change one of them.';
-  let count=0;for(const {x,to} of picked){const it=to==='new'?newItem(x,uid()):state.items.find(i=>i.id===to);if(!it)continue;
+  let count=0;for(const {x,to,limit} of picked){const it=to==='new'?{...newItem(x,uid()),...(limit>0?{limit}:{})}:state.items.find(i=>i.id===to);if(!it)continue;
    const o=applyMail(it,x,t);if(to==='new')state.items=[...state.items,o];else swap(o);count++}
   change();toast('Saved '+count+' balance'+(count===1?'':'s')+' from Gmail',()=>{state.items=old})});
  $('#ff').classList.add('one')}
@@ -240,6 +243,7 @@ function sampleData(){const t=today(),dd=k=>(t.getDate()+k-1)%28+1,fd=new Date(t
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
  if(d.add)edit(d.add);
  else if(d.edit){const it=state.items.find(i=>i.id===d.edit);if(it)edit(it.kind,it.id)}
+ else if(d.limit){const it=state.items.find(i=>i.id===d.limit);if(it)limitForm(it)}
  else if(d.bill){const it=state.items.find(i=>i.id===d.bill);if(it)billForm(it)}
  else if(d.del){const ix=state.items.findIndex(i=>i.id===d.del);if(ix<0)return;const [it]=state.items.splice(ix,1);change();toast('Deleted '+it.name,()=>state.items.splice(ix,0,it))}
  else if(d.paid){const it=state.items.find(i=>i.id===d.paid);if(!it)return;if(it.paidFor===d.ym){swap(undoPayment(it,d.ym));change();toast('Marked unpaid',()=>swap(it))}else payForm(it,d.ym)}
