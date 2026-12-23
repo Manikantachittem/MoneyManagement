@@ -230,8 +230,15 @@ document.addEventListener('click',async e=>{if(!e.target.closest('[data-act=rese
 document.addEventListener('click',e=>{const b=e.target.closest('.eye');if(!b)return;const i=document.getElementById(b.dataset.for),show=i.type==='password';i.type=show?'text':'password';b.setAttribute('aria-pressed',String(show));b.setAttribute('aria-label',show?'Hide password':'Show password');i.focus()});
 if(CFG.apiKey&&CFG.projectId&&window.firebase){
  firebase.initializeApp(CFG);auth=firebase.auth();fs=firebase.firestore();
- auth.onAuthStateChanged(u=>{
+ // The login lasts for this tab only: a refresh keeps it, but opening the site again asks for sign-in.
+ const tabLogin=(()=>{try{return !!sessionStorage.getItem('firebase:authUser:'+CFG.apiKey+':'+auth.app.name)}catch(x){return false}})();
+ const startAuth=async()=>{
+  try{await auth.setPersistence(firebase.auth.Auth.Persistence.SESSION)}catch(x){console.error(x);await auth.setPersistence(firebase.auth.Auth.Persistence.NONE)}
+  let back=null;try{back=(await auth.getRedirectResult()).user}catch(x){console.error(x)}
+  // Drop a login that an earlier version remembered in this browser. Someone coming back from Google's redirect has only just signed in.
+  if(auth.currentUser&&!tabLogin&&!back)await auth.signOut()};
+ startAuth().then(()=>auth.onAuthStateChanged(u=>{
   if(u){if(location.hash==='#signup')location.hash='overview';if(!isVerified(u)){sbUser=u;mode='verify';st('Email not verified');render();return}if(!sbUser||sbUser.uid!==u.uid||mode==='verify'){sbUser=u;mode='loading';render();sbLoad().catch(x=>{console.error(x);loadMsg="Couldn't load your data: "+(x.message||'unknown error');render()})}}
-  else{sbUser=null;state=normalize(null);mode='auth';st('Signed out');render()}});
+  else{sbUser=null;state=normalize(null);mode='auth';st('Signed out');render()}})).catch(x=>{console.error(x);loadMsg="Couldn't open the sign-in page. Reload to try again.";render()});
 }else fallback(CFG.apiKey?"Couldn't load the database library, so data is saved in this browser for now.":'No database is set up yet (see config.js), so data is saved in this browser only.');
 }
