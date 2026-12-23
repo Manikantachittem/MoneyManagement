@@ -1,0 +1,71 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { afterEdit, billMissing, billsToEnter, enterBill } from '../src/bills.js';
+import { recordPayment } from '../src/pay.js';
+import { buildMessage, testMessage } from './message.js';
+
+const on = (y, m, d) => new Date(y, m - 1, d);
+const card = { id: 'c1', kind: 'card', type: 'Credit', name: 'Visa', last4: '4821', balance: 500, minDue: 25, billDay: 23, billFor: '2026-11-23' };
+const asks = (item, day) => billsToEnter([{ ...card, ...item }], day).length === 1;
+
+test('asks on the billing date and the next two days only', () => {
+  assert.deepEqual([22, 23, 24, 25, 26].map(d => asks({}, on(2026, 12, d))), [false, true, true, true, false]);
+  assert.equal(billMissing(card, on(2027, 1, 10)), true); // the app keeps showing it
+});
+
+test('stops once the bill is entered, even with the same figures, and asks again next month', () => {
+  const o = enterBill(card, 500, 25, on(2026, 12, 24));
+  assert.equal(o.billFor, '2026-12-23');
+  assert.equal(asks(o, on(2026, 12, 25)), false);
+  assert.equal(asks(o, on(2027, 1, 23)), true);
+});
+
+test('marking a payment paid does not count as entering the bill', () => {
+  assert.equal(asks(recordPayment(card, '2026-12', 25), on(2026, 12, 23)), true);
+  assert.equal(asks(recordPayment(card, '2026-12', 500), on(2026, 12, 23)), true);
+});
+
+test('short months, and three days that run into the next month or year', () => {
+  const end = { billDay: 31, billFor: '' };
+  assert.deepEqual([27, 28].map(d => asks(end, on(2027, 2, d))), [false, true]);
+  assert.deepEqual([1, 2, 3].map(d => asks(end, on(2027, 3, d))), [true, true, false]);
+  assert.deepEqual([1, 2, 3].map(d => asks(end, on(2027, 1, d))), [true, true, false]);
+  assert.equal(asks({ billDay: 31, billFor: '2027-02-28' }, on(2027, 3, 1)), false);
+  assert.equal(asks({ billDay: 31, billFor: '2027-02-28' }, on(2027, 3, 31)), true);
+  assert.equal(asks({ billDay: 29, billFor: '' }, on(2028, 2, 28)), false); // leap year
+});
+
+test('leaves out cards with no billing date, debit cards and sample data', () => {
+  for (const o of [{ billDay: '' }, { billDay: undefined }, { type: 'Debit' }, { sample: true }, { kind: 'account' }]) assert.equal(asks(o, on(2026, 12, 23)), false);
+});
+
+test('the card form counts only when the figures are new and complete', () => {
+  const day = on(2026, 12, 23), save = (o, old = card) => afterEdit(old, { ...card, ...o }, day).billFor;
+  assert.equal(save({ name: 'New name' }), '2026-11-23');
+  assert.equal(save({ balance: 620 }), '2026-12-23');
+  assert.equal(save({ balance: 620, minDue: '' }), '2026-11-23');
+  assert.equal(save({ balance: 0, minDue: '' }), '2026-12-23');
+  assert.equal(afterEdit(null, { ...card, billFor: undefined }, day).billFor, '2026-12-23'); // a new card with both filled in
+  assert.equal(afterEdit(null, { ...card, billFor: undefined, balance: '', minDue: '' }, day).billFor, undefined);
+});
+
+test('adding a billing date to an older card asks only if a bill has just come out', () => {
+  const old = { ...card, billDay: undefined, billFor: undefined }, add = d => afterEdit(old, { ...old, billDay: d }, on(2026, 12, 23));
+  assert.equal(asks({ ...add(22) }, on(2026, 12, 23)), true);
+  assert.equal(billMissing(add(5), on(2026, 12, 23)), false);
+  assert.equal(asks(add(24), on(2026, 12, 24)), true);
+});
+
+test('puts payments and bills in one email, and links to each card', () => {
+  const day = on(2026, 12, 23), url = 'https://x.web.app/', pay = { i: { ...card, dueDay: 24 }, d: on(2026, 12, 24), amt: 25 };
+  const bills = billsToEnter([card, { ...card, id: 'c 2', name: '<i>Amex</i>', last4: '' }], day);
+  const only = buildMessage([], day, 'USD', url, bills.slice(0, 1));
+  assert.equal(only.subject, 'Enter your new Visa ··4821 bill');
+  assert.ok(only.text.includes('https://x.web.app/#bill=c1'));
+  assert.ok(!only.text.includes('due date'));
+  const both = buildMessage([pay], day, 'USD', url, bills);
+  assert.equal(both.subject, 'Visa ··4821 payment due tomorrow, and 2 new bills to enter');
+  assert.equal(both.title, 'Visa ··4821 payment due tomorrow');
+  assert.ok(both.html.includes('#bill=c%202') && !both.html.includes('<i>Amex'));
+  assert.ok(testMessage(url, day).text.includes('#bill=example'));
+});
