@@ -10,7 +10,22 @@ const BANKS=[['Chase','chase.com'],['Discover','discover.com'],['Zolve','zolve.c
  ['U.S. Bank','usbank.com'],['Synchrony','synchronybank.com'],['Barclays','barclaysus.com'],['Chime','chime.com'],['PayPal','paypal.com'],['SBI','sbi.bank.in']];
 export const BANK_NAMES=BANKS.map(b=>b[0]);
 export const DAYS=45; // long enough to always include the latest monthly statement
-export const QUERY=`newer_than:${DAYS}d {${BANKS.flatMap(b=>b.slice(1)).map(d=>'from:'+d).join(' ')}} {subject:statement subject:(available balance)} -category:promotions`;
+const FROM=`{${BANKS.flatMap(b=>b.slice(1)).map(d=>'from:'+d).join(' ')}} -category:promotions `;
+// Two searches, so a busy month of alerts can't push the statements out: first the emails that carry amounts and limits, then all the rest.
+export const QUERIES=[FROM+`{(newer_than:${DAYS}d {subject:statement subject:(available balance) subject:autopay subject:payment}) (newer_than:365d subject:(credit limit increased))}`,
+ FROM+`newer_than:${DAYS}d`];
+// Service emails that only go to someone who has the card.
+const LIMIT=/credit limit has been increased|we.?ve increased your credit limit/i;
+const OWNED=/^your auto ?pay reminder$|^auto ?pay suspension$|^your credit card payment is scheduled$|^your .{0,60}\bpayment is due on |^your scheduled payment$|^we.?ve received your payment$|^your payment has been received$/i;
+// Marketing addresses. They do name real cards at times, but also cards the person doesn't have.
+const OFFERS=/@(?:member|email)\.americanexpress\.com>?\s*$/i;
+// Words that make an email an offer, a closed card or a refused application. Those never add a card.
+const NOT_OWNED=/\boffers?\b|\bearn\b|\binvit|pre-?(?:approved|qualified|selected)|\bapply\b|apply now|guaranteed|limited time|\bbonus\b|\bclosed\b|closure|cancell?ed|declined|denied|unable to approve|didn.?t approve/i;
+const PROMO=/\bpromotional e-?mail|this (?:e-?mail )?is an advertisement/i;
+// Around the digits: words for a credit card, and words for some other account or number.
+const CREDIT=/credit card|mastercard|\bvisa\b|card ?member/i;
+const OTHER=/\bdebit\b|\bchecking\b|\bchk\b|\bsavings?\b|\bdeposits?\b|\bzelle\b|\batm\b|bank account|\bloan\b|\bmortgage\b|\bmember id\b|\bphone\b|\bmobile number\b|\bcode\b|\bgift card\b|\bexternal account\b/i;
+const CARD_ONLY=['American Express','Apple Card','Discover'];
 
 const bankOf=domain=>{const b=BANKS.find(b=>b.slice(1).some(d=>domain===d||domain.endsWith('.'+d)));return b?b[0]:''};
 const header=(mail,name)=>(mail.payload.headers||[]).find(h=>h.name.toLowerCase()===name)?.value||'';
@@ -34,41 +49,73 @@ const attached=part=>!!part.filename||(part.parts||[]).some(attached);
 const SEP=String.raw`[\s:*|]*(?:(?:of|is)\s+)?`,AMOUNT=String.raw`(-?\s?\$\s?-?\d[\d,]*(?:\.\d\d)?)(?![\d,]*\d)`;
 const DATE=String.raw`(\d{1,2}/\d{1,2}/\d{4}|[a-z]{3,9}\.? \d{1,2}, \d{4})`;
 const money=s=>(s.includes('-')?-1:1)*parseFloat(s.replace(/[^\d.]/g,''));
+const CLOSED=String.raw`statement (?:closing )?date|statement ending on|transactions from ${DATE.replace('(','(?:')} to`;
 const MONTHS=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
 function day(s){const a=/^(\d+)\/(\d+)\/(\d+)$/.exec(s),b=/^([a-z]{3})[a-z]*\.? (\d+), (\d+)$/i.exec(s),mo=a?a[1]-1:b?MONTHS.indexOf(b[1].toLowerCase()):-1;
  const [d,y]=a?[+a[2],+a[3]]:b?[+b[2],+b[3]]:[0,0],out=new Date(y,mo,d);return mo>=0&&out.getMonth()===mo&&out.getDate()===d?ymd(out):''}
 // Every place a figure is given has to agree. If two differ there is no telling which one is right, so neither is used.
 function one(text,label,value,read){const all=[...text.matchAll(new RegExp(String.raw`\b(?:${label})${SEP}${value}`,'gi'))].map(x=>read(x[1]));return new Set(all).size===1?all[0]:null}
 
-// What one email says, or null if it isn't about a statement or balance. `date` is when it arrived.
+// The last 4 digits an email names, or '' if it names none or more than one account. Amex writes 5 or 6 digits, so the last 4 of those count.
+const ENDING=/(?:(?:account|card)\s+ending|ending\s+(?:in|with)|last\s+(?:4|four)(?:\s+digits)?)[\s:#(.…*•x]*(\d{4,6})(?!\d)|\((?:\.{3}|…)\s?(\d{4})\)/gi;
+function digits(t){const all=new Set([...t.matchAll(ENDING)].map(x=>(x[1]||x[2]).slice(-4)));return all.size===1?[...all][0]:''}
+// Whether an email that isn't on the list of known subjects still shows a credit card the person has. A bank writes about all kinds
+// of accounts, so the words right around the digits have to say credit card, and none of them may point to something else.
+// PayPal is left out because its receipts name cards of other banks.
+function shows(bank,subject,t){if(bank==='PayPal'||NOT_OWNED.test(subject)||PROMO.test(t))return false;
+ const near=[subject,...[...t.matchAll(ENDING)].map(x=>t.slice(Math.max(0,x.index-120),x.index+x[0].length+120))].join(' ');
+ return!OTHER.test(near)&&(CARD_ONLY.includes(bank)||CREDIT.test(near))}
+// A card that an email shows the person has, without a bill. A payment amount in it is not the minimum due, so it isn't used.
+function readCard(mail,base,subject){const known=LIMIT.test(subject)||OWNED.test(subject);
+ for(const t of texts(mail.payload)){const all=subject+' '+t,last4=digits(all);
+  if(!last4&&!(base.bank==='Apple Card'&&known)||!(known?isCard(base.bank,all):shows(base.bank,subject,t)))continue; // Apple never names digits
+  const limit=LIMIT.test(subject)?one(all,String.raw`new credit limit|credit limit(?: has increased)?(?: from \$[\d,]+(?:\.\d\d)?)? to`,AMOUNT,money):null;
+  return{...base,kind:'card',bare:true,last4,...(limit>0?{limit}:{})}}
+ return null}
+const isCard=(bank,t)=>CARD_ONLY.includes(bank)||/credit card|mastercard|\bvisa\b|card ending|cardmember/i.test(t)&&!/deposit statement/i.test(t);
+
+// What one email says, or null if it shows no statement, balance or card. `date` is when it arrived.
 export function readMail(mail){
  const bank=sender(mail),subject=plain(header(mail,'subject')),sent=new Date(+mail.internalDate),base={id:mail.id,bank,date:ymd(sent)};
- const about=/statement/i.test(subject)?'statement':/available balance/i.test(subject)?'balance':'';
- if(!about)return null;
+ const about=/statement/i.test(subject)?'statement':/available balance/i.test(subject)?'balance':'card';
+ if(OFFERS.test(header(mail,'from')))return null;
+ if(about==='card')return bank?readCard(mail,base,subject):null;
  if(!bank)return{...base,unread:'unproven',bank:bankOf((/@([a-z0-9.-]+)>?\s*$/i.exec(header(mail,'from'))||['',''])[1].toLowerCase())||'Unknown sender'};
- let got=null,last4='';
+ let got=null,last4='',card=false,closed='';
  for(const t of texts(mail.payload)){
-  const digits=new Set([...(subject+' '+t).matchAll(/(?:ending\s+(?:in|with)|last\s+(?:4|four)(?:\s+digits)?)[\s:#(.…*•x]*(\d{4})(?!\d)|\((?:\.{3}|…)\s?(\d{4})\)/gi)].map(x=>x[1]||x[2]));
-  const four=digits.size===1?[...digits][0]:'';last4=last4||four;
+  const four=digits(subject+' '+t);last4=last4||four;card=card||isCard(bank,subject+' '+t);
   if(about==='balance'){const v=one(t,'available balance',AMOUNT,money);if(four&&v!=null){got={kind:'account',last4:four,balance:v};break}continue}
+  closed=closed||one(t,CLOSED,DATE,day)||'';
   const balance=one(t,'(?:new )?statement balance|new balance|total (?:amount )?due',AMOUNT,money),min=one(t,'minimum (?:payment|amount|due|payment due|amount due)',AMOUNT,money);
   if(!four||balance==null||(min==null&&balance>0))continue;
   const minDue=Math.max(0,min??0),b=Math.max(0,balance); // a bill in credit has nothing owed
   if(minDue>b)continue;
-  got={kind:'card',last4:four,balance:b,minDue,due:one(t,'due date|due on|due by',DATE,day)||'',
-   closed:one(t,String.raw`statement (?:closing )?date|statement ending on|transactions from ${DATE.replace('(','(?:')} to`,DATE,day)||''};
-  // Dates that make no sense for this email are left out.
-  const away=s=>Math.abs(pdate(s)-sent)/864e5;if(got.due&&away(got.due)>45)got.due='';if(got.closed&&away(got.closed)>15)got.closed='';
+  got={kind:'card',last4:four,balance:b,minDue,due:one(t,'due date|due on|due by',DATE,day)||'',closed};
   break}
- return got?{...base,...got}:about==='balance'?null:{...base,last4,unread:attached(mail.payload)?'attachment':'link'}}
+ if(got)got={...base,...got};
+ else if(about==='balance')return null;
+ // A statement without amounts still shows that the person has the card.
+ else{const unread=attached(mail.payload)?'attachment':'link';if(!card||!last4&&bank!=='Apple Card')return{...base,last4,unread};got={...base,kind:'card',bare:true,statement:true,last4,closed,unread}}
+ // Dates that make no sense for this email are left out.
+ const away=s=>Math.abs(pdate(s)-sent)/864e5;if(got.due&&away(got.due)>45)got.due='';if(got.closed&&away(got.closed)>15)got.closed='';
+ return got}
 
-// The newest email for each card and account, and the newest one for each statement that couldn't be read.
-export function readAll(mails){const found=new Map(),unread=new Map();
+// What the emails say together: `found` has the newest bill or balance for each card and account, `cards` the cards that have no
+// readable bill, and `unread` the other statements that couldn't be read. t is the start of today.
+export function readAll(mails,t){const found=new Map(),cards=new Map(),unread=new Map(),limits=new Map(),put=(map,k,x)=>{if(!map.has(k))map.set(k,x)};
  for(const x of [...mails].sort((a,b)=>b.internalDate-a.internalDate).map(readMail)){if(!x)continue;
-  const key=x.bank+x.last4+(x.kind||''),into=x.unread?unread:found;if(!into.has(key))into.set(key,x)}
+  const key=x.bank+x.last4;
+  if(x.limit)put(limits,key,{limit:x.limit,limitDate:x.date});
+  if(!x.bare)put(x.unread?unread:found,key+(x.kind||''),x);
+  // An older email can still tell the limit, but not that the person still has the card.
+  else if((t-pdate(x.date))/864e5<=DAYS){if(x.statement||!cards.get(key)?.statement)cards.set(key,cards.get(key)?.statement?cards.get(key):x)}}
  // An older bill isn't offered when a newer statement for the same card couldn't be read.
- for(const [k,x] of found)if(x.kind==='card'&&[...unread.values()].some(u=>u.unread!=='unproven'&&u.bank===x.bank&&u.last4===x.last4&&u.date>x.date))found.delete(k);
- return{found:[...found.values()],unread:[...unread.values()]}}
+ for(const [k,x] of found)if(x.kind==='card'&&[...unread.values(),...cards.values()].some(u=>(u.statement||u.unread==='link'||u.unread==='attachment')&&u.bank===x.bank&&u.last4===x.last4&&u.date>x.date))found.delete(k);
+ for(const x of found.values())if(x.kind==='card')cards.delete(x.bank+x.last4);
+ // A statement that couldn't be read isn't listed apart from its card.
+ for(const [k,u] of unread)if(u.unread!=='unproven'&&cards.has(k)){cards.set(k,{...cards.get(k),unread:u.unread});unread.delete(k)}
+ const full=x=>x.kind==='card'?{...x,limit:undefined,...limits.get(x.bank+x.last4)}:x;
+ return{found:[...found.values()].map(full),cards:[...cards.values()].map(full),unread:[...unread.values()]}}
 
 // The day the bill counts from. An email can come a few days before or after the billing date saved on the card.
 const billDate=(x,t)=>{const d=pdate(x.closed&&x.closed>x.date?x.closed:x.date);d.setDate(d.getDate()+3);return d>t?t:d};
@@ -76,22 +123,26 @@ const sameKind=(i,x)=>x.kind==='card'?isCredit(i):i.kind==='account'&&i.type!=='
 const ofBank=(i,x)=>[i.issuer,i.bank,i.name].some(v=>String(v||'').toLowerCase().includes(x.bank.toLowerCase()));
 
 // Where an email's figures could go: `targets` are the possible items, `to` is the suggested one ('new', '' for none, or an id),
-// and `why` says why nothing is suggested. t is the start of today.
+// `why` says why nothing is suggested, and `only` that just the credit limit is new. t is the start of today.
 export function suggest(items,x,t){
- const all=items.filter(i=>!i.sample&&sameKind(i,x)),same=all.filter(i=>i.last4===x.last4),blank=all.filter(i=>!i.last4);
+ const all=items.filter(i=>!i.sample&&sameKind(i,x)),same=all.filter(i=>x.last4?i.last4===x.last4:ofBank(i,x)),blank=x.last4?all.filter(i=>!i.last4):[];
  const mine=same.length>1?same.filter(i=>ofBank(i,x)):same,hit=mine.length===1?mine[0]:null;
  if(!hit){const near=blank.filter(i=>ofBank(i,x));return{targets:same.length?same:blank,to:same.length||near.length>1?'':near.length?near[0].id:'new',why:same.length||near.length>1?'choose':''}}
- const out=why=>({targets:[hit],to:why?'':hit.id,why});
+ const adds=x.limit>0&&!(n(hit.limit)>0),out=why=>({targets:[hit],to:why&&!adds?'':hit.id,why,only:!!why&&adds});
+ if(x.bare)return out('have');
  if(x.kind==='account')return out(hit.mailFor>=x.date?'done':hasFigure(hit.balance)&&!hit.mailFor&&(t-pdate(x.date))/864e5>3?'older':'');
  const on=billDate(x,t);
  // With a billing date the card knows which bill was entered. Without one, only what came from an email before is known.
  const entered=lastBill(hit,on)?!billMissing(hit,on)&&hasFigure(hit.balance):hit.mailFor>=x.date;
  return out(entered?'done':x.due&&hit.paidFor===ym(pdate(x.due))?'paid':'')}
 
-// Details the email gives that the card doesn't have yet. The bank's payment day replaces the one on the card.
-const fill=(i,x)=>({last4:i.last4||x.last4,...(x.kind==='card'?{billDay:hasFigure(i.billDay)?i.billDay:x.closed?pdate(x.closed).getDate():'',dueDay:x.due?pdate(x.due).getDate():i.dueDay??''}:{})});
+// Details the email gives, such as the credit limit, that the card doesn't have yet. The bank's payment day replaces the one on the card.
+const fill=(i,x)=>({last4:i.last4||x.last4,...(x.kind==='card'?{limit:n(i.limit)>0||!x.limit?i.limit??'':x.limit,billDay:hasFigure(i.billDay)?i.billDay:x.closed?pdate(x.closed).getDate():'',dueDay:x.due?pdate(x.due).getDate():i.dueDay??''}:{})});
 // The item with the email's figures saved. A card goes through enterBill, like the bill form, so reminders treat it as entered.
-export function applyMail(item,x,t){
+// With `only`, or for a card without a bill, the balance and minimum stay as they are.
+export function applyMail(item,x,t,only){
+ if(only)return{...item,limit:x.limit};
+ if(x.bare)return{...item,...fill(item,x)};
  const o={...item,...fill(item,x),mailFor:x.date};
  return x.kind==='card'?enterBill(o,x.balance,x.minDue,billDate(x,t)):{...o,balance:x.balance}}
 export const newItem=(x,id)=>x.kind==='card'?{id,kind:'card',name:x.bank+(/card/i.test(x.bank)?'':' card'),issuer:x.bank,type:'Credit',network:x.bank==='Discover'?'Discover':x.bank==='American Express'?'Amex':'Other',last4:x.last4}

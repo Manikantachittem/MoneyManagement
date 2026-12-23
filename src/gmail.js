@@ -1,6 +1,6 @@
 // Asks Google for permission to read the person's Gmail, and fetches their bank emails into this browser.
 // The pass Google gives lasts about an hour. It is used once and never saved, and no email is sent anywhere.
-import {QUERY} from "./statements.js";
+import {QUERIES} from "./statements.js";
 const SCOPE='https://www.googleapis.com/auth/gmail.readonly',API='https://gmail.googleapis.com/gmail/v1/users/me/messages';
 // One client ID for each Firebase project. These are public by design. A site without one doesn't offer Gmail at all.
 // Setup: README.md > Filling in balances from Gmail
@@ -28,6 +28,7 @@ async function get(token,url){let r;
  const e=(await r.json().catch(()=>({}))).error||{};console.error('Gmail',r.status,e.message);
  throw fail(/has not been used|disabled/i.test(e.message||'')?'The Gmail API is not turned on for this site yet.':r.status===429||e.errors?.[0]?.reason==='rateLimitExceeded'?'Gmail is busy. Wait a minute and try again.':"Couldn't read Gmail ("+r.status+'). Try again.')}
 export async function fetchMails(token){
- const list=(await get(token,API+'?maxResults=60&q='+encodeURIComponent(QUERY))).messages||[],out=[];
+ const pages=await Promise.all(QUERIES.map(q=>get(token,API+'?maxResults=100&q='+encodeURIComponent(q)))),out=[];
+ const list=[...new Map(pages.flatMap(p=>p.messages||[]).map(x=>[x.id,x])).values()]; // the searches overlap
  for(let i=0;i<list.length;i+=6)out.push(...await Promise.all(list.slice(i,i+6).map(x=>get(token,API+'/'+encodeURIComponent(x.id)+'?format=full'))));
  return out}

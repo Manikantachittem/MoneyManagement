@@ -82,6 +82,8 @@ People can connect their Gmail, and the app fills in card balances, minimums and
 
 An email is used only if Gmail confirms that the bank sent it (DMARC). Many banks leave the amounts out of their emails. Those statements are listed so the person can enter them by hand.
 
+The app looks through all emails from the supported banks in the last 45 days, statements first. A credit card that shows up only in emails without a bill, such as an AutoPay reminder or a delivery notice, can still be added with its last 4 digits. A credit limit is filled in when an email states it. Offers, debit cards, bank accounts and closed cards are never offered as a credit card.
+
 The option is hidden until a site has a Google client ID. `dev`, `qa` and `production` are separate Google projects, so do this once for each:
 
 1. Turn on the [Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com) in the project.
