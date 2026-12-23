@@ -4,6 +4,7 @@ A private, single-page tracker for credit and debit cards, bank accounts, loans 
 
 - Net worth, asset allocation and amounts owed at a glance
 - Upcoming card and loan due dates with "mark paid"
+- Daily payment reminders by email and phone notification, from 5 days before the due date (setup: [`reminders/README.md`](reminders/README.md))
 - Credit utilisation per card
 - Investment gain/loss
 - Backup and restore as JSON text
@@ -38,6 +39,19 @@ It stores only the last 4 digits of any card or account and refuses anything tha
    Your app will be at `https://<project-id>.web.app`. That domain is already allowed for sign-in. If you host elsewhere, add the domain under *Authentication > Settings > Authorized domains*.
 
 If `config.js` is left empty, the app falls back to saving data in the browser's localStorage.
+
+## Use it as an app on your iPhone
+
+The hosted site is also an installable app, so there is no separate build and no App Store account to set up. It uses the same login and the same data.
+
+1. Open your site in **Safari** on the iPhone.
+2. Tap **Share**, then **Add to Home Screen**. If you see **Open as Web App**, leave it on, then tap **Add**.
+3. Open **My money** from the Home Screen and sign in.
+
+- The app asks for sign-in each time it starts fresh. Switching away and back normally keeps you signed in, until iOS closes the app.
+- Without a connection the app still opens, but signing in and loading your data need the internet. Money data is never stored on the phone by the app's offline copy.
+- New deployments reach the app the next time it is opened with a connection.
+- The icon and app name are in `public/`; `public/sw.js` handles opening offline (production builds only, not `npm run dev`).
 
 ## Moving existing data in
 

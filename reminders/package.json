@@ -1,0 +1,17 @@
+{
+  "name": "my-money-reminders",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "send": "node send.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@google-cloud/firestore": "^9.4.1",
+    "nodemailer": "^11.1.0",
+    "web-push": "^4.0.0"
+  }
+}

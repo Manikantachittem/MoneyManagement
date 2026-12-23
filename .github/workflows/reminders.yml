@@ -1,0 +1,38 @@
+# Sends payment reminders by email and phone notification. Setup: reminders/README.md
+# GitHub only runs the schedule from the main branch.
+name: Payment reminders
+on:
+  schedule:
+    # Several tries each morning, because GitHub can delay or skip a run. Each reminder still goes out once a day.
+    - cron: '17 8-13 * * *'
+      timezone: America/Chicago
+  workflow_dispatch:
+    inputs:
+      test:
+        description: Send a test email and notification now
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency: payment-reminders
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: reminders/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: reminders
+      - run: node send.js
+        working-directory: reminders
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          REMINDER_EMAILS: ${{ secrets.REMINDER_EMAILS }}
+          TEST: ${{ inputs.test }}

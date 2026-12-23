@@ -1,7 +1,11 @@
 import "../config.js";
 import "./style.css";
+import {n,ym,ymd,pdate,isCredit,nextDue,daysTo,dues as duesOf} from "./dues.js";
 
 const firebase = window.firebase;
+
+// Lets the installed app open without a connection. Left out of "npm run dev" so edits always show up.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(x => console.error(x));
 
 {
 const $=s=>document.querySelector(s);
@@ -11,19 +15,16 @@ const REG={US:'USD',GB:'GBP',IN:'INR',CA:'CAD',AU:'AUD',SG:'SGD',AE:'AED',JP:'JP
 const guessCur=()=>REG[((navigator.language||'').split('-')[1]||'').toUpperCase()]||'USD';
 const PAL0=['#1d2bd8','#0e9f8a','#d97706','#7c5cff','#e0457b','#0ea5e9','#65a30d','#a16207','#64748b','#c2410c'];
 const LK='my-money-v1';
+const inApp=navigator.standalone===true||matchMedia('(display-mode: standalone)').matches;
+const INSTALL=!inApp&&/iPhone|iPad/.test(navigator.userAgent)?'<p class="note install"><b>Get the app:</b> in Safari, tap Share, then Add to Home Screen.</p>':'';
 let state={currency:guessCur(),items:[]},ref=null,mode='loading',banner='',loadMsg='',ver=0,savedVer=0,saving=false,tmr=null,undoFn=null,toastT=null,onSave=null;
 const uid=()=>Math.random().toString(36).slice(2,9)+Date.now().toString(36);
-const n=v=>{const x=parseFloat(v);return isFinite(x)?x:0};
 const money=(v,d)=>{d=d??(Math.abs(v-Math.round(v))<.005?0:2);try{return new Intl.NumberFormat(undefined,{style:'currency',currency:state.currency,minimumFractionDigits:d,maximumFractionDigits:d}).format(v)}catch(e){return v.toFixed(d)}};
 const m=(v,d)=>esc(money(v,d));
 const pct=x=>(isFinite(x)?Math.round(x*1000)/10:0)+'%';
 const today=()=>{const d=new Date();d.setHours(0,0,0,0);return d};
-const ym=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
-const ymd=d=>ym(d)+'-'+String(d.getDate()).padStart(2,'0');
-const pdate=s=>{const [y,mo,d]=String(s).split('-').map(Number);return y&&mo&&d?new Date(y,mo-1,d):null};
 const fdate=d=>d.toLocaleDateString(undefined,{day:'numeric',month:'short',year:d.getFullYear()===new Date().getFullYear()?undefined:'numeric'});
 const items=k=>state.items.filter(i=>i.kind===k);
-const isCredit=i=>i.kind==='card'&&i.type!=='Debit';
 const TYPES={card:['Credit','Debit'],account:['Savings','Checking / current','Fixed deposit','Wallet','Loan'],invest:['Stocks','Mutual funds','ETFs','Bonds','Retirement','Crypto','Gold','Real estate','Other']};
 const F={
  card:[{k:'name',l:'Card name',req:1,w:1,ph:'e.g. Travel rewards'},{k:'issuer',l:'Bank or issuer'},{k:'type',l:'Type',opt:TYPES.card},{k:'network',l:'Network',opt:['Visa','Mastercard','RuPay','Amex','Discover','Other']},{k:'last4',l:'Last 4 digits only',t:'last4'},{k:'limit',l:'Credit limit',t:'money',if:'type=Credit'},{k:'balance',l:'Amount owed now',t:'money',if:'type=Credit'},{k:'minDue',l:'Minimum due',t:'money',if:'type=Credit'},{k:'dueDay',l:'Payment due day (1 to 31)',t:'day',if:'type=Credit'},{k:'note',l:'Note',w:1}],
@@ -37,12 +38,7 @@ function totals(){let cash=0,inv=0,cost=0,cc=0,loan=0;const al={};const add=(k,v
   if(i.kind==='account'){if(i.type==='Loan')loan+=n(i.balance);else{cash+=n(i.balance);add(i.type==='Fixed deposit'?'Fixed deposits':'Cash',n(i.balance))}}
   if(i.kind==='invest'){inv+=n(i.value);cost+=n(i.invested);add(i.type||'Other',n(i.value))}}
  return{cash,inv,cost,cc,loan,debt:cc+loan,net:cash+inv-cc-loan,al}}
-function nextDue(day,t){const mk=(y,mo)=>new Date(y,mo,Math.min(day,new Date(y,mo+1,0).getDate()));let d=mk(t.getFullYear(),t.getMonth());if(d<t)d=mk(t.getFullYear(),t.getMonth()+1);return d}
-function dues(){const t=today(),out=[];
- for(const i of state.items){const day=parseInt(i.dueDay);
-  if(day>=1&&day<=31&&((isCredit(i)&&n(i.balance)>0)||(i.kind==='account'&&i.type==='Loan'))){const d=nextDue(day,t);out.push({i,d,paid:i.paidFor===ym(d),amt:isCredit(i)?(n(i.minDue)||n(i.balance)):n(i.minDue),what:isCredit(i)?'Card payment':'Loan payment'})}
-  if(i.kind==='account'&&i.type==='Fixed deposit'){const d=pdate(i.matures);if(d&&d>=t&&(d-t)/864e5<=90)out.push({i,d,info:1,amt:n(i.balance),what:'Deposit matures'})}}
- return out.sort((a,b)=>(a.paid?1:0)-(b.paid?1:0)||a.d-b.d)}
+const dues=()=>duesOf(state.items,today());
 const tail=i=>i.last4?' ··'+esc(i.last4):'';
 
 const PAL=['#6366f1','#22d3ee','#34d399','#f59e0b','#f472b6','#facc15','#a78bfa','#fb923c','#94a3b8','#2dd4bf'];
@@ -53,7 +49,7 @@ function who(){try{if(!sbUser)return '';return (sbUser.displayName||'').trim().s
 function initial(){try{if(!sbUser)return 'M';return ((sbUser.displayName||sbUser.email||'M').trim()[0]||'M').toUpperCase()}catch(e){return 'M'}}
 const GRAD={Visa:'linear-gradient(135deg,#0ea5e9,#6366f1)',Mastercard:'linear-gradient(135deg,#1e293b,#475569)',Amex:'linear-gradient(135deg,#0f766e,#22d3ee)',RuPay:'linear-gradient(135deg,#ea580c,#7c3aed)',Discover:'linear-gradient(135deg,#b45309,#f59e0b)'};
 
-function dueRow(x){const dl=Math.round((x.d-today())/864e5);const when=x.paid?'Paid':dl===0?'due today':dl===1?'due tomorrow':'in '+dl+' days';
+function dueRow(x){const dl=daysTo(x.d,today());const when=x.paid?'Paid':dl===0?'due today':dl===1?'due tomorrow':'in '+dl+' days';
  return `<div class="bill ${x.paid?'paid':''}"><div class="dd ${!x.paid&&!x.info&&dl<=5?'hot':''}">${x.d.getDate()}<small>${esc(x.d.toLocaleDateString(undefined,{month:'short'}))}</small></div><div class="grow"><b>${esc(x.i.name)}</b><span class="sub">${esc(x.what)}${x.i.last4?' ··'+esc(x.i.last4):''} · ${when}</span></div><div class="amt">${x.amt?m(x.amt):''}${x.info?'':`<br><button class="pill" data-paid="${esc(x.i.id)}" data-ym="${ym(x.d)}">${x.paid?'Undo':'Mark paid'}</button>`}</div></div>`}
 
 function hero(title,big,extra){return `<section class="hero">${big}${extra||''}</section>`}
@@ -67,7 +63,7 @@ function vOverview(){const T=totals(),D=dues(),nm=who();
  const hold=state.items.filter(i=>(i.kind==='invest')||(i.kind==='account'&&i.type!=='Loan')).map(i=>({i,v:n(i.kind==='invest'?i.value:i.balance)})).filter(h=>h.v>0).sort((a,b)=>b.v-a.v).slice(0,5);
  const meter=(b,l)=>`<div class="mt"><i class="${b/l>.3?'hot':''}" style="width:${Math.min(100,b/l*100)}%"></i></div>`;
  return hero(greet,`<p class="lbl">Net worth</p><p class="big">${m(T.net,0)}</p>`,(T.cost?`<span class="chip">${gain>=0?'▲':'▼'} ${m(Math.abs(gain),0)} on investments (${pct(gain/T.cost)})</span>`:'')+`<div class="trio"><div><span>Cash and deposits</span><b>${m(T.cash,0)}</b></div><div><span>Investments</span><b>${m(T.inv,0)}</b></div><div><span>You owe</span><b>${m(T.debt,0)}</b></div></div>`)+`<div class="sheet">
- <div class="w"><h2>Coming up</h2>${D.length?D.slice(0,6).map(dueRow).join(''):'<p class="note" style="margin:0">Add a payment due day to a credit card or loan and it shows up here.</p>'}</div>
+ <div class="w"><h2>Coming up</h2>${D.length?D.slice(0,6).map(dueRow).join(''):'<p class="note" style="margin:0">Add a payment due day to a credit card or loan and it shows up here.</p>'}${remindPrompt(D)}</div>
  ${tot?`<div class="w"><h2>Where it sits <span class="sub">${esc(mk(tot))} in assets</span></h2><div class="donut"><div class="ring" role="img" aria-label="${esc(A.map(([k,v])=>k+' '+pct(v/tot)).join(', '))}" style="background:conic-gradient(${ring})"><i><b>${esc(mk(tot))}</b>assets</i></div><ul class="lg">${A.map(([k,v],x)=>`<li><s style="background:${PAL[x%PAL.length]}"></s>${esc(k)}<em>${pct(v/tot)}</em></li>`).join('')}</ul></div></div>`:''}
  ${cc.length?`<div class="w"><h2>Credit card use <a href="#cards">See cards</a></h2><div class="row"><div class="t"><b>All cards</b><span>${pct(bal/lim)} · ${m(bal,0)} of ${m(lim,0)}</span></div>${meter(bal,lim)}</div>${cc.map(c=>`<div class="row"><div class="t"><span>${esc(c.name)}${tail(c)}</span><span>${pct(n(c.balance)/n(c.limit))}</span></div>${meter(n(c.balance),n(c.limit))}</div>`).join('')}<p class="note">Bars turn red above 30% of the limit, a level many lenders watch.</p></div>`:''}
  ${hold.length?`<div class="w"><h2>Top holdings <a href="#investments">See all</a></h2>${hold.map(h=>`<div class="item">${ico(h.i.kind==='invest'?'chart':'bank',h.i.kind==='invest'?'p':'g')}<div class="grow"><b>${esc(h.i.name)}</b><span class="sub">${esc(h.i.type||'')}</span></div><div class="amt">${m(h.v,0)}</div></div>`).join('')}</div>`:''}
@@ -95,6 +91,7 @@ function render(){const v=VIEWS[location.hash.slice(1)]?location.hash.slice(1):'
  $('#nav').hidden=bare;$('#shell').classList.toggle('bare',bare);
  $('#me').hidden=bare;$('#plus').hidden=bare;$('#me').textContent=initial();
  {const nm=who(),T={overview:[hello()+(nm?', '+nm:''),new Date().toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'})],cards:['Cards','Credit and debit cards'],accounts:['Accounts','Bank accounts, deposits and loans'],investments:['Investments','What you hold and how it is doing']}[v];$('#ttl').textContent=mode==='loading'?'My money':T[0];$('#sub').textContent=mode==='loading'?'':T[1]}
+ showOffline();
  $('#topbar').hidden=mode==='auth'||mode==='verify';
  if(mode==='auth'){$('#app').innerHTML=vAuth();return}
  if(mode==='verify'){$('#app').innerHTML=vVerify();return}
@@ -108,14 +105,17 @@ function render(){const v=VIEWS[location.hash.slice(1)]?location.hash.slice(1):'
 function openSettings(){const local=mode!=='sb';
  modal('Settings',`<div class="set w2"><label>Currency shown<select name="cur" id="cur2">${CURS.map(c=>`<option${c===state.currency?' selected':''}>${c}</option>`).join('')}</select></label>
  <div><b>Backup</b><p class="note" style="margin:2px 0 8px">Copy everything as text to keep somewhere safe, or paste a backup back in.</p><div class="acts"><button type="button" class="btn" data-act="copy">Copy backup</button><button type="button" class="btn" data-act="restore">Restore</button><button type="button" class="btn" data-act="wipe" style="color:var(--neg)">Delete all</button></div></div>
+ ${local?'':`<div id="rem">${vReminders()}</div>`}
  <div class="item" style="padding:0">${ico('lock','p')}<p class="note" style="margin:0">${local?'Saved in this browser only.':'Saved in your own Google Cloud Firestore database; each login sees only its own data.'} Store only the last 4 digits of cards and accounts, never full numbers, CVVs, PINs or passwords.</p></div>
- ${local?'':`<button type="button" class="btn full" data-act="signout" style="color:var(--neg)">Sign out${sbUser&&sbUser.email?' ('+esc(sbUser.email)+')':''}</button>`}</div>`,'Done',()=>{});
+ ${local?'':`<button type="button" class="btn full" data-act="signout" style="color:var(--neg)">Sign out${sbUser&&sbUser.email?' ('+esc(sbUser.email)+')':''}</button>`}${INSTALL}</div>`,'Done',()=>{});
  $('#ff').classList.add('one')}
 $('#me').onclick=openSettings;
 $('#ff').addEventListener('change',e=>{if(e.target.id==='cur2'){state.currency=e.target.value;change()}});
 $('#plus').onclick=()=>{modal('Add new',`<div class="pick w2"><button type="button" data-add="card">${ico('card','r')}<span><b>Card</b><span class="sub">Credit or debit card</span></span></button><button type="button" data-add="account">${ico('bank','g')}<span><b>Account</b><span class="sub">Savings, current, deposit, wallet or loan</span></span></button><button type="button" data-add="invest">${ico('chart','p')}<span><b>Investment</b><span class="sub">Stocks, funds, gold, crypto and more</span></span></button></div>`,'',null);$('#ff').classList.add('one')};
 
 const st=t=>{$('#st').textContent=t};
+function showOffline(){const o=$('#offline');o.hidden=navigator.onLine;document.body.classList.toggle('off',!navigator.onLine);
+ o.textContent=mode==='sb'?"You're offline. Keep the app open and your changes save when you reconnect.":mode==='local'||mode==='mem'?"You're offline.":"You're offline. Connect to the internet to sign in and see your money."}
 
 function change(){ver++;render();clearTimeout(tmr);tmr=setTimeout(flush,400);st('Saving…')}
 async function flush(){if(saving){tmr=setTimeout(flush,300);return}
@@ -183,13 +183,67 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
  else if(d.act==='restore')modal('Restore from backup','<p>Paste a backup you copied earlier. It replaces everything here now.</p><label class="w2">Backup text<textarea name="b"></textarea></label>','Restore',fd=>{let o;try{o=JSON.parse(String(fd.get('b')))}catch(err){return 'That text is not a valid backup.'}if(!o||!Array.isArray(o.items))return 'That text is not a valid backup.';const old=state;state=normalize(o);change();toast('Backup restored',()=>{state=old})});
  else if(d.act==='wipe')modal('Delete all data?','<p>This removes every card, account and investment. You can undo for a few seconds afterwards.</p>','Delete everything',()=>{const old=state.items;state.items=[];change();toast('All data deleted',()=>{state.items=old})},true)});
 window.addEventListener('hashchange',render);
+window.addEventListener('offline',showOffline);
+window.addEventListener('online',()=>{showOffline();if(mode==='loading'&&sbUser)openVault()});
 
 function fallback(msg){try{const s=localStorage.getItem(LK);state=normalize(s?JSON.parse(s):null);mode='local'}catch(e){mode='mem';msg='Your browser blocks saving here, so changes will be lost when you close the page.'}banner=msg;st(mode==='local'?'Saved in this browser':'Not saved');render()}
 render();
 const CFG=window.MONEY_CONFIG||{};let auth=null,fs=null,sbUser=null;
 const vaultRef=()=>fs.collection('vaults').doc(sbUser.uid);
-async function sbLoad(){const snap=await vaultRef().get();state=normalize(snap.exists?snap.data():null);savedVer=ver;mode='sb';banner='';st('Saved');render()}
+async function sbLoad(){const snap=await vaultRef().get();state=normalize(snap.exists?snap.data():null);savedVer=ver;mode='sb';banner='';st('Saved');render();loadReminders()}
 async function sbSave(body){await vaultRef().set({...body,updatedAt:new Date().toISOString()})}
+function openVault(){loadMsg='';sbLoad().catch(x=>{console.error(x);loadMsg="Couldn't load your data: "+(x.message||'unknown error');render()})}
+
+// Payment reminders. This part only saves where to send them; the daily job in reminders/ does the sending.
+// They are kept in reminders/{uid}, apart from the money data, so saving a card never overwrites them.
+const PUSH='serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
+const RK='my-money-reminders'; // remembers who turned notifications on here, so they can be renewed
+let rem=null,remErr='',pushKey='',device='',remBusy=false;
+const remRef=()=>fs.collection('reminders').doc(sbUser.uid);
+const pushOn=()=>!!(device&&rem&&rem.devices&&rem.devices[device]);
+const remembered=v=>{try{if(v===undefined)return localStorage.getItem(RK);if(v)localStorage.setItem(RK,v);else localStorage.removeItem(RK)}catch(x){return null}};
+const subscription=async()=>{const r=PUSH&&await navigator.serviceWorker.getRegistration();return r?r.pushManager.getSubscription():null};
+const deviceId=async sub=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(sub.endpoint)))].slice(0,12).map(b=>b.toString(16).padStart(2,'0')).join('');
+const b64=buf=>btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+async function saveDevice(){const reg=await navigator.serviceWorker.getRegistration();if(!reg)throw new Error('Reload the app once, then try again.');
+ let sub=await reg.pushManager.getSubscription();
+ if(sub&&b64(sub.options.applicationServerKey)!==pushKey){await sub.unsubscribe();sub=null}
+ if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:Uint8Array.from(atob(pushKey.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0))});
+ const id=await deviceId(sub),{endpoint,keys}=sub.toJSON();
+ if(!(rem.devices&&rem.devices[id])){const d={endpoint,keys};await remRef().set({email:sbUser.email,devices:{[id]:d}},{merge:true});rem.devices={...rem.devices,[id]:d}}
+ device=id;remembered(sbUser.uid)}
+async function loadReminders(){const uid=sbUser.uid,tz=Intl.DateTimeFormat().resolvedOptions().timeZone||'';
+ try{const snap=await remRef().get(),d=snap.exists?snap.data():{emailOn:true};
+  if(!snap.exists||d.email!==sbUser.email||d.tz!==tz){d.email=sbUser.email;d.tz=tz;await remRef().set({email:d.email,tz,emailOn:d.emailOn!==false},{merge:true})}
+  const key=await fs.doc('config/push').get();
+  if(!sbUser||sbUser.uid!==uid)return;
+  rem=d;remErr='';pushKey=key.exists?key.data().publicKey:'';
+  const sub=await subscription();device=sub?await deviceId(sub):'';
+  if(PUSH&&pushKey&&remembered()===uid&&Notification.permission==='granted')await saveDevice()}
+ catch(x){console.error(x);if(!rem)remErr=x&&x.code==='permission-denied'?'Reminders need the new database rules. Deploy firestore.rules, then reload.':"Couldn't load your reminder settings. Reload to try again."}
+ showReminders()}
+function vReminders(){
+ const row=(t,s,b)=>`<div class="item"><div class="grow"><b>${t}</b><span class="sub">${s}</span></div>${b}</div>`,
+  sw=(act,on)=>`<button type="button" class="pill" data-act="${act}"${remBusy?' disabled':''}>${on?'Turn off':'Turn on'}</button>`;
+ let out='<b>Payment reminders</b><p class="note" style="margin:2px 0 4px">Every morning from 5 days before a card or loan payment is due, through the due date. Mark it paid to stop them sooner.</p>';
+ if(!rem)return out+`<p class="note" style="margin:0">${esc(remErr||'Loading…')}</p>`;
+ out+=row('Email',rem.emailOn===false?'Off':(pushKey?'On, to ':'Starts once the reminder job is set up, to ')+esc(sbUser.email),sw('remmail',rem.emailOn!==false));
+ if(!PUSH)out+=INSTALL?'<p class="note">For notifications on this iPhone, add the app to your Home Screen first: in Safari, tap Share, then Add to Home Screen.</p>':row('Notifications here','This browser does not support them','');
+ else if(!pushKey)out+=row('Notifications on this device','Not ready yet: the reminder job has not run','');
+ else if(Notification.permission==='denied'&&!pushOn())out+=row('Notifications on this device','Blocked. Allow My money in your device\'s notification settings.','');
+ else out+=row('Notifications on this device',pushOn()?'On, even when you are signed out':'Off',sw('rempush',pushOn()));
+ return out+(remErr?`<p class="err" role="alert">${esc(remErr)}</p>`:'')}
+const remindPrompt=D=>rem&&PUSH&&pushKey&&!pushOn()&&Notification.permission==='default'&&D.some(x=>!x.info)?'<p class="note">Want a nudge before these are due? <button class="link" data-act="rempush">Turn on notifications</button></p>':'';
+function showReminders(){const el=$('#rem');if(el)el.innerHTML=vReminders();if(mode==='sb')render()}
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-act=remmail],[data-act=rempush]');if(!b||!rem||remBusy)return;
+ // iPhone only shows its permission question if it is asked for straight from the tap, so this comes before anything else.
+ const ask=b.dataset.act==='rempush'&&!pushOn()?Notification.requestPermission():null;
+ remBusy=true;remErr='';
+ try{if(b.dataset.act==='remmail'){const on=rem.emailOn===false;await remRef().set({email:sbUser.email,emailOn:on},{merge:true});rem.emailOn=on;toast(on?'Email reminders on':'Email reminders off')}
+  else if(ask){if(await ask==='granted'){await saveDevice();toast('Notifications on for this device')}else toast('Notifications were not allowed')}
+  else{const id=device,sub=await subscription();remembered('');await remRef().update({['devices.'+id]:firebase.firestore.FieldValue.delete()});delete rem.devices[id];device='';if(sub)await sub.unsubscribe();toast('Notifications off for this device')}}
+ catch(x){console.error(x);remErr="That didn't work: "+(x&&x.message||'unknown error');toast(remErr)}
+ remBusy=false;showReminders()});
 const isVerified=u=>u.emailVerified||u.providerData.some(p=>p&&p.providerId!=='password');
 let sentAt=0;
 const DISPOSABLE=['mailinator.com','guerrillamail.com','10minutemail.com','tempmail.com','temp-mail.org','yopmail.com','trashmail.com','sharklasers.com','getnada.com','dispostable.com','maildrop.cc','throwawaymail.com','fakeinbox.com','mintemail.com','mohmal.com','emailondeck.com','tempail.com','discard.email'];
@@ -209,14 +263,14 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-act=
  if(a==='resend'){if(Date.now()-sentAt<60000){out.textContent='A link was sent less than a minute ago. Please wait a moment.';return}try{await u.sendEmailVerification();sentAt=Date.now();out.style.color='var(--pos)';out.textContent='Sent. Check your inbox.'}catch(x){out.style.color='';out.textContent=AUTHMSG[x&&x.code]||(x&&x.message)||'Could not send the email.'}return}
  out.style.color='';out.textContent='Checking…';
  try{await u.reload();const v=auth.currentUser;if(!isVerified(v)){out.textContent="Not confirmed yet. Click the link in the email first.";return}await v.getIdToken(true);sbUser=v;mode='loading';render();await sbLoad()}catch(x){out.textContent=(x&&x.message)||'Could not check right now.'}});
-const AUTHMSG={'auth/invalid-credential':'Wrong email or password.','auth/wrong-password':'Wrong email or password.','auth/user-not-found':'No account with that email. Use Create account.','auth/email-already-in-use':'That email already has an account. Use Sign in.','auth/invalid-email':'That email address looks wrong.','auth/weak-password':'Choose a longer password.','auth/too-many-requests':'Too many tries. Wait a few minutes and try again.','auth/configuration-not-found':'Sign-in is not set up in Firebase yet (Authentication > Get started).','auth/account-exists-with-different-credential':'That email already signs in another way. Sign in with email and password instead.','auth/unauthorized-domain':'This web address is not allowed for Google sign-in yet (Authentication > Settings > Authorized domains).','auth/operation-not-allowed':'Email sign-in is not turned on in Firebase yet (Authentication > Sign-in method).'};
+const AUTHMSG={'auth/network-request-failed':"Couldn't reach the internet. Check your connection and try again.",'auth/invalid-credential':'Wrong email or password.','auth/wrong-password':'Wrong email or password.','auth/user-not-found':'No account with that email. Use Create account.','auth/email-already-in-use':'That email already has an account. Use Sign in.','auth/invalid-email':'That email address looks wrong.','auth/weak-password':'Choose a longer password.','auth/too-many-requests':'Too many tries. Wait a few minutes and try again.','auth/configuration-not-found':'Sign-in is not set up in Firebase yet (Authentication > Get started).','auth/account-exists-with-different-credential':'That email already signs in another way. Sign in with email and password instead.','auth/unauthorized-domain':'This web address is not allowed for Google sign-in yet (Authentication > Settings > Authorized domains).','auth/operation-not-allowed':'Email sign-in is not turned on in Firebase yet (Authentication > Sign-in method).'};
 const EYE='<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M4 4l16 16"/></svg>';
 const GLOGO='<svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>';
 const pwField=(id,label,ac)=>`<label>${label}<span class="pw"><input name="${id}" id="${id}" type="password" autocomplete="${ac}" minlength="8" required><button type="button" class="eye" data-for="${id}" aria-label="Show password" aria-pressed="false" aria-controls="${id}">${EYE}</button></span></label>`;
 const gBtn=t=>`<button type="button" class="gbtn" data-act="google">${GLOGO}<span>${t}</span></button><div class="or"><span>or</span></div>`;
 function vAuth(){
  if(location.hash==='#signup')return authShell('Start tracking in a minute.','Add your cards, accounts and investments and see your net worth and every due date in one place.',`<h2>Sign up</h2>${gBtn('Sign up with Google')}<form id="auth" data-mode="up" class="f one" novalidate><label>Email address<input name="email" type="email" autocomplete="email" placeholder="Enter your email address" required></label>${pwField('pw','Password (8 or more characters)','new-password')}${pwField('pw2','Confirm password','new-password')}<p id="aerr" class="err" role="alert"></p><button class="btn pri full" type="submit">Create account</button></form><p class="note" style="text-align:center">Already have an account? <a class="link" href="#overview">Sign in</a></p>`);
- return authShell('All your money, one calm place.','Cards, accounts and investments together, with every due date in view.',`<h2>Welcome back</h2>${gBtn('Continue with Google')}<form id="auth" data-mode="in" class="f one" novalidate><label>Email address<input name="email" type="email" autocomplete="email" placeholder="Enter your email address" required></label>${pwField('pw','Password','current-password')}<p id="aerr" class="err" role="alert"></p><button class="btn pri full" type="submit">Sign in</button><button class="btn ghost" type="button" data-act="reset">Forgot password?</button></form><p class="note" style="text-align:center">New here? <a class="link" href="#signup">Create an account</a></p>`)}
+ return authShell('All your money, one calm place.','Cards, accounts and investments together, with every due date in view.',`<h2>Welcome back</h2>${gBtn('Continue with Google')}<form id="auth" data-mode="in" class="f one" novalidate><label>Email address<input name="email" type="email" autocomplete="email" placeholder="Enter your email address" required></label>${pwField('pw','Password','current-password')}<p id="aerr" class="err" role="alert"></p><button class="btn pri full" type="submit">Sign in</button><button class="btn ghost" type="button" data-act="reset">Forgot password?</button></form><p class="note" style="text-align:center">New here? <a class="link" href="#signup">Create an account</a></p>${INSTALL}`)}
 document.addEventListener('submit',async e=>{if(e.target.id!=='auth')return;e.preventDefault();const up=e.target.dataset.mode==='up',fd=new FormData(e.target),email=String(fd.get('email')||'').trim(),password=String(fd.get('pw')||''),out=$('#aerr');
  if(!email||password.length<8){out.textContent='Enter your email and a password of at least 8 characters.';return}
  if(up){const bad=emailProblem(email);if(bad){out.textContent=bad;return}}
@@ -238,7 +292,7 @@ if(CFG.apiKey&&CFG.projectId&&window.firebase){
   // Drop a login that an earlier version remembered in this browser. Someone coming back from Google's redirect has only just signed in.
   if(auth.currentUser&&!tabLogin&&!back)await auth.signOut()};
  startAuth().then(()=>auth.onAuthStateChanged(u=>{
-  if(u){if(location.hash==='#signup')location.hash='overview';if(!isVerified(u)){sbUser=u;mode='verify';st('Email not verified');render();return}if(!sbUser||sbUser.uid!==u.uid||mode==='verify'){sbUser=u;mode='loading';render();sbLoad().catch(x=>{console.error(x);loadMsg="Couldn't load your data: "+(x.message||'unknown error');render()})}}
-  else{sbUser=null;state=normalize(null);mode='auth';st('Signed out');render()}})).catch(x=>{console.error(x);loadMsg="Couldn't open the sign-in page. Reload to try again.";render()});
+  if(u){if(location.hash==='#signup')location.hash='overview';if(!isVerified(u)){sbUser=u;mode='verify';st('Email not verified');render();return}if(!sbUser||sbUser.uid!==u.uid||mode==='verify'){sbUser=u;mode='loading';render();openVault()}}
+  else{sbUser=null;rem=null;state=normalize(null);mode='auth';st('Signed out');render()}})).catch(x=>{console.error(x);loadMsg="Couldn't open the sign-in page. Reload to try again.";render()});
 }else fallback(CFG.apiKey?"Couldn't load the database library, so data is saved in this browser for now.":'No database is set up yet (see config.js), so data is saved in this browser only.');
 }

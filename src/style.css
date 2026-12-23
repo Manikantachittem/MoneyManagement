@@ -154,3 +154,25 @@ textarea{min-height:170px;font:13px/1.4 ui-monospace,monospace}
 @media(max-width:520px){.trio{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.trio div:first-child{grid-column:1/-1}.f{grid-template-columns:minmax(0,1fr)}.donut{grid-template-columns:112px minmax(0,1fr);gap:14px}.ring{width:112px;height:112px}.ring i{width:74px;height:74px}.topbar #st{display:none}.topbar{flex-wrap:nowrap}.topbar .btn{padding:10px 14px;font-size:14px}}
 .app.bare .main{padding:0;max-width:none}
 .app.bare .side{display:none}
+/* installed on a phone: fill the screen, but stay clear of the status bar, notch and home bar */
+html{-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}
+button,a{touch-action:manipulation}
+.app,.auth{min-height:100dvh}
+.main{padding-top:calc(24px + env(safe-area-inset-top));padding-left:max(clamp(16px,3vw,36px),env(safe-area-inset-left));padding-right:max(clamp(16px,3vw,36px),env(safe-area-inset-right))}
+.app:not(.bare)::before{content:'';position:fixed;top:0;left:0;right:0;height:env(safe-area-inset-top);background:var(--bg);z-index:11}
+.art{padding-top:calc(40px + env(safe-area-inset-top))}
+.ov{padding:calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom))}
+.dlg{max-height:100%}
+.install{text-align:center;border-top:1px solid var(--line);padding-top:14px}
+#offline{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);margin:0;padding:10px 16px;border-radius:14px;border:1px solid var(--line);background:var(--card2);font-size:13px;font-weight:600;z-index:12}
+@media(max-width:860px){
+ .main{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
+ .art{padding-top:calc(28px + env(safe-area-inset-top))}
+ .side{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
+ #toast{bottom:calc(84px + env(safe-area-inset-bottom))}
+ .app:not(.bare)~#offline{bottom:calc(76px + env(safe-area-inset-bottom))}
+ body.off .main{padding-bottom:calc(160px + env(safe-area-inset-bottom))}
+ body.off #toast{bottom:calc(140px + env(safe-area-inset-bottom))}
+}
+@media(display-mode:standalone){.side,.topbar,.hero .lbl,.btn,.pill,.mini{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}}
+.app.bare .main{padding:0}
