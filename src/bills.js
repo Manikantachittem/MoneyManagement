@@ -10,7 +10,7 @@ export const hasFigure=v=>v!==''&&v!=null;
 // `billFor` is the billing date the current figures were entered for. The figures alone can't tell, because last month's
 // stay on the card and recording a payment changes them too.
 export const billMissing=(i,t)=>{const d=lastBill(i,t);return !!d&&!(String(i.billFor||'')>=ymd(d))};
-export const enterBill=(i,balance,minDue,t)=>{const d=lastBill(i,t),o={...i,balance,minDue};if(d)o.billFor=ymd(d);return o};
+export const enterBill=(i,balance,minDue,t)=>{const d=lastBill(i,t),o={...i,balance,minDue};if(d)o.billFor=ymd(d);o.zeroOn=minDue===0&&balance>0?ymd(t):'';return o};
 // Waiting for its latest bill, or a credit card that has never had a balance entered.
 export const needsBill=(i,t)=>isCredit(i)&&(billMissing(i,t)||!hasFigure(i.balance));
 // After the card form is saved. A billing date added to a card that already has a balance is about the next bill, unless one

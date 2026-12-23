@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { afterEdit, billMissing, billsToEnter, enterBill, needsBill } from '../src/bills.js';
+import { dues, toRemind } from '../src/dues.js';
 import { recordPayment } from '../src/pay.js';
 import { buildMessage, testMessage } from './message.js';
 
@@ -70,4 +71,27 @@ test('puts payments and bills in one email, and links to each card', () => {
   assert.equal(both.title, 'Visa ··4821 payment due tomorrow');
   assert.ok(both.html.includes('#bill=c%202') && !both.html.includes('<i>Amex'));
   assert.ok(testMessage(url, day).text.includes('#bill=example'));
+});
+
+test('a minimum entered as 0 means nothing is due on that bill, and only that bill', () => {
+  for (const billDay of [23, '']) { // with and without a billing date
+    const o = enterBill({ ...card, billDay, dueDay: 15 }, 500, 0, on(2026, 12, 23));
+    const [x] = dues([o], on(2027, 1, 12));
+    assert.deepEqual([x.none, x.amt, o.balance], [true, 0, 500]);
+    assert.equal(toRemind([o], on(2027, 1, 12)).length, 0);
+    const [next] = toRemind([o], on(2027, 2, 12)); // no newer bill, so the minimum isn't known
+    assert.deepEqual([next.full, next.amt], [true, 500]);
+  }
+});
+
+test('a 0 left by a payment, or a blank minimum, does not mean nothing is due', () => {
+  const o = enterBill({ ...card, dueDay: 28 }, 500, 25, on(2026, 12, 23)), paid = recordPayment(o, '2026-12', 25);
+  assert.equal(paid.minDue, 0);
+  assert.equal(toRemind([paid], on(2026, 12, 26)).length, 0);
+  assert.deepEqual(toRemind([paid], on(2027, 1, 25)).map(x => [x.full, x.amt]), [[true, 475]]);
+  assert.equal(toRemind([{ ...card, dueDay: 28, minDue: '' }], on(2026, 12, 26))[0].amt, 500);
+  // Paying some of a bill with no minimum, then entering a normal bill
+  const zero = recordPayment(enterBill({ ...card, dueDay: 28 }, 500, 0, on(2026, 12, 23)), '2026-12', 100);
+  assert.equal(dues([zero], on(2026, 12, 26))[0].amt, 100);
+  assert.equal(toRemind([enterBill(zero, 450, 30, on(2027, 1, 23))], on(2027, 1, 25))[0].amt, 30);
 });

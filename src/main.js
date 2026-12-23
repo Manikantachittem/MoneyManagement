@@ -52,7 +52,7 @@ function initial(){try{if(!sbUser)return 'M';return ((sbUser.displayName||sbUser
 const GRAD={Visa:'linear-gradient(135deg,#0ea5e9,#6366f1)',Mastercard:'linear-gradient(135deg,#1e293b,#475569)',Amex:'linear-gradient(135deg,#0f766e,#22d3ee)',RuPay:'linear-gradient(135deg,#ea580c,#7c3aed)',Discover:'linear-gradient(135deg,#b45309,#f59e0b)'};
 
 function dueRow(x){const dl=daysTo(x.d,today());const when=x.paid?'Paid':dl===0?'due today':dl===1?'due tomorrow':'in '+dl+' days';
- return `<div class="bill ${x.paid?'paid':''}"><div class="dd ${!x.paid&&!x.info&&dl<=5?'hot':''}">${x.d.getDate()}<small>${esc(x.d.toLocaleDateString(undefined,{month:'short'}))}</small></div><div class="grow"><b>${esc(x.i.name)}</b><span class="sub">${esc(x.what)}${x.i.last4?' ··'+esc(x.i.last4):''} · ${when}</span></div><div class="amt">${x.amt?m(x.amt):''}${x.info?'':`<br><button class="pill" data-paid="${esc(x.i.id)}" data-ym="${ym(x.d)}">${x.paid?'Undo':'Mark paid'}</button>`}</div></div>`}
+ return `<div class="bill ${x.paid?'paid':''}"><div class="dd ${!x.paid&&!x.info&&!x.none&&dl<=5?'hot':''}">${x.d.getDate()}<small>${esc(x.d.toLocaleDateString(undefined,{month:'short'}))}</small></div><div class="grow"><b>${esc(x.i.name)}</b><span class="sub">${esc(x.what)}${x.i.last4?' ··'+esc(x.i.last4):''} · ${when}</span></div><div class="amt">${x.none?'<span class="sub">No minimum due</span>':x.amt?m(x.amt)+(x.full?'<span class="sub">full balance</span>':''):''}${x.info?'':`${x.full||x.none?'':'<br>'}<button class="pill" data-paid="${esc(x.i.id)}" data-ym="${ym(x.d)}">${x.paid?'Undo':'Mark paid'}</button>`}</div></div>`}
 
 // Cards whose new bill hasn't been entered yet, and new cards with no figures at all.
 const billRows=()=>items('card').filter(i=>needsBill(i,today())).map(i=>{const d=lastBill(i,today());return `<div class="bill">${d?`<div class="dd">${d.getDate()}<small>${esc(d.toLocaleDateString(undefined,{month:'short'}))}</small></div>`:ico('card','p')}<div class="grow"><b>${esc(i.name)}</b><span class="sub">${d?'New bill':'No bill yet'}${tail(i)} · add its balance and minimum due</span></div><div class="amt"><button class="pill" data-bill="${esc(i.id)}">Enter bill</button></div></div>`}).join('');
@@ -171,7 +171,7 @@ function billForm(it){const d=lastBill(it,today()),c=hasFigure,fresh=needsBill(i
   if(b===''||n(b)<0)return 'Enter the balance on the bill. Use 0 if you owe nothing.';
   if(n(b)>0&&(q===''||n(q)<0))return 'Enter the minimum due. Use 0 if the bill has none.';
   if(n(q)>n(b))return 'The minimum due is more than the balance. Check both amounts.';
-  swap(enterBill(it,n(b),n(q),today()));change();toast('Bill saved for '+it.name,()=>swap(it))})}
+  swap(enterBill(it,n(b),n(q),today()));change();toast('Bill saved for '+it.name+(n(b)>0&&n(q)===0?'. No minimum due, so no payment reminders for it':''),()=>swap(it))})}
 
 const swap=o=>{state.items=state.items.map(i=>i.id===o.id?o:i)};
 // Asks what was paid: the minimum due (or a loan's monthly payment), or another amount. The new balance and minimum are worked out from it.
