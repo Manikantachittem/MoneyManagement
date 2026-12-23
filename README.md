@@ -39,6 +39,19 @@ It stores only the last 4 digits of any card or account and refuses anything tha
 
 If `config.js` is left empty, the app falls back to saving data in the browser's localStorage.
 
+## Use it as an app on your iPhone
+
+The hosted site is also an installable app, so there is no separate build and no App Store account to set up. It uses the same login and the same data.
+
+1. Open your site in **Safari** on the iPhone.
+2. Tap **Share**, then **Add to Home Screen**. If you see **Open as Web App**, leave it on, then tap **Add**.
+3. Open **My money** from the Home Screen and sign in.
+
+- The app asks for sign-in each time it starts fresh. Switching away and back normally keeps you signed in, until iOS closes the app.
+- Without a connection the app still opens, but signing in and loading your data need the internet. Money data is never stored on the phone by the app's offline copy.
+- New deployments reach the app the next time it is opened with a connection.
+- The icon and app name are in `public/`; `public/sw.js` handles opening offline (production builds only, not `npm run dev`).
+
 ## Moving existing data in
 
 Use *Copy backup* in your old copy of the app and *Restore* here after signing in.
