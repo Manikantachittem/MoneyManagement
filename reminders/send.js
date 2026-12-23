@@ -1,0 +1,117 @@
+// The daily reminder job. GitHub Actions runs it (.github/workflows/reminders.yml).
+// It reads each person's payments from Firestore and sends one email and one phone notification a day while something is due soon.
+//
+// This repository is public, and so are the logs of its jobs: never print names, amounts, emails or addresses here. Counts only.
+import { FieldPath, FieldValue, Firestore } from '@google-cloud/firestore';
+import nodemailer from 'nodemailer';
+import * as webpush from 'web-push';
+import { toRemind, ymd } from '../src/dues.js';
+import { buildMessage, pushPayload, testMessage } from './message.js';
+
+const FROM_HOUR = 8, TO_HOUR = 21; // local time, so a late run never wakes anyone
+const DEFAULT_TZ = 'America/Chicago';
+// The push address comes from the browser, so only ever call the real push services.
+const PUSH_HOSTS = /(^|\.)(push\.apple\.com|fcm\.googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com)$/;
+
+export const isPushService = endpoint => {
+  try { const u = new URL(endpoint); return u.protocol === 'https:' && PUSH_HOSTS.test(u.hostname); } catch { return false; }
+};
+
+// The date and hour on the person's own clock.
+export function localNow(tz, now = new Date()) {
+  let parts;
+  const read = zone => Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: zone, year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', hourCycle: 'h23' })
+    .formatToParts(now).map(p => [p.type, Number(p.value)]));
+  try { parts = read(tz || DEFAULT_TZ); } catch { parts = read(DEFAULT_TZ); }
+  return { today: new Date(parts.year, parts.month - 1, parts.day), hour: parts.hour };
+}
+
+// The key pair that identifies this app to Apple and Google. Made once and kept in Firestore:
+// the private half where only this job can read it, the public half where the app can.
+async function pushKeys(db) {
+  const secret = db.doc('server/push'), shared = db.doc('config/push');
+  return db.runTransaction(async tx => {
+    const saved = await tx.get(secret);
+    const keys = saved.exists ? saved.data() : webpush.generateVAPIDKeys();
+    if (!saved.exists) tx.set(secret, { publicKey: keys.publicKey, privateKey: keys.privateKey });
+    tx.set(shared, { publicKey: keys.publicKey });
+    return keys;
+  });
+}
+
+export async function run({ db, mailer, mailFrom, mailTo, sendPush, url, now = new Date(), test = false, log = console.log }) {
+  const count = { emails: 0, notifications: 0, removed: 0, failed: 0 };
+  const problem = (what, err) => { count.failed++; log(`${what} failed (${err?.statusCode || err?.responseCode || err?.code || err?.name || 'unknown'})`); };
+  const people = await db.collection('reminders').get();
+
+  for (const doc of people.docs) {
+    const person = doc.data(), ref = doc.ref;
+    try {
+      const { today, hour } = localNow(person.tz, now), day = ymd(today);
+      if (!test && (hour < FROM_HOUR || hour >= TO_HOUR)) continue;
+
+      let msg = testMessage(url);
+      if (!test) {
+        const vault = (await db.doc(`vaults/${doc.id}`).get()).data();
+        const payments = toRemind(Array.isArray(vault?.items) ? vault.items.filter(i => i && typeof i === 'object') : [], today);
+        if (!payments.length) continue;
+        msg = buildMessage(payments, today, vault.currency || 'USD', url);
+      }
+
+      // Anyone can sign up on the site, so mail only goes to the addresses listed in this job's settings.
+      if (mailer && person.emailOn !== false && mailTo.includes(String(person.email || '').toLowerCase()) && (test || person.lastEmail !== day)) {
+        try {
+          await mailer.sendMail({ from: { name: 'My money', address: mailFrom }, to: person.email, subject: msg.title, text: msg.text, html: msg.html });
+          count.emails++;
+          if (!test) await ref.update({ lastEmail: day });
+        } catch (err) { problem('Email', err); }
+      }
+
+      for (const [id, device] of Object.entries(person.devices || {})) {
+        if (!test && device?.last === day) continue;
+        if (!isPushService(device?.endpoint)) continue;
+        try {
+          await sendPush({ endpoint: device.endpoint, keys: device.keys }, pushPayload(msg, url));
+          count.notifications++;
+          if (!test) await ref.update(new FieldPath('devices', id, 'last'), day);
+        } catch (err) {
+          // 404 and 410 mean the app was removed or notifications were turned off on that device.
+          if (err?.statusCode === 404 || err?.statusCode === 410) { await ref.update(new FieldPath('devices', id), FieldValue.delete()); count.removed++; }
+          else problem('Notification', err);
+        }
+      }
+    } catch (err) { problem('One account', err); }
+  }
+  log(`${test ? 'Test: ' : ''}${count.emails} emails and ${count.notifications} notifications sent, ${count.removed} old devices removed, ${count.failed} failed.`);
+  return count;
+}
+
+async function main() {
+  const { FIREBASE_SERVICE_ACCOUNT, GMAIL_USER, GMAIL_APP_PASSWORD, REMINDER_EMAILS, TEST } = process.env;
+  if (!FIREBASE_SERVICE_ACCOUNT) {
+    console.log('::warning::Reminders are not set up yet. Add the secrets listed in reminders/README.md.');
+    process.exitCode = TEST === 'true' ? 1 : 0;
+    return;
+  }
+  let account;
+  try { account = JSON.parse(FIREBASE_SERVICE_ACCOUNT); } catch { throw new Error('FIREBASE_SERVICE_ACCOUNT is not valid JSON. Paste the whole key file.'); }
+  const db = new Firestore({ projectId: account.project_id, credentials: { client_email: account.client_email, private_key: account.private_key } });
+  const url = `https://${account.project_id}.web.app/`;
+  const keys = await pushKeys(db);
+
+  const mailFrom = (GMAIL_USER || '').trim();
+  const mailer = mailFrom && GMAIL_APP_PASSWORD
+    ? nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: mailFrom, pass: GMAIL_APP_PASSWORD.replace(/\s/g, '') } })
+    : null;
+  if (!mailer) console.log('::warning::Email is not set up, so only phone notifications are sent.');
+  const mailTo = (REMINDER_EMAILS || mailFrom).toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
+
+  const vapidDetails = { subject: url, publicKey: keys.publicKey, privateKey: keys.privateKey };
+  const sendPush = (sub, body) => webpush.sendNotification(sub, body, { vapidDetails, TTL: 12 * 3600, urgency: 'high', timeout: 20000 });
+  const count = await run({ db, mailer, mailFrom, mailTo, sendPush, url, test: TEST === 'true' });
+  if (count.failed) process.exitCode = 1;
+}
+
+if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+  main().catch(err => { console.error(`Reminder job failed: ${err.code || ''} ${err.name}`.trim()); if (/FIREBASE_SERVICE_ACCOUNT/.test(err.message)) console.error(err.message); process.exitCode = 1; });
+}

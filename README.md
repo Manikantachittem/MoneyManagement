@@ -4,6 +4,7 @@ A private, single-page tracker for credit and debit cards, bank accounts, loans 
 
 - Net worth, asset allocation and amounts owed at a glance
 - Upcoming card and loan due dates with "mark paid"
+- Daily payment reminders by email and phone notification, from 5 days before the due date (setup: [`reminders/README.md`](reminders/README.md))
 - Credit utilisation per card
 - Investment gain/loss
 - Backup and restore as JSON text

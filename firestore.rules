@@ -1,14 +1,27 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // One document per signed-in user: vaults/{their uid}. Nobody else can read or write it,
-    // and the user must have confirmed their email address (Google sign-ins count as confirmed).
-    match /vaults/{userId} {
-      allow read, write: if request.auth != null
-                         && request.auth.uid == userId
-                         && request.auth.token.email_verified == true;
+    // The user must have confirmed their email address (Google sign-ins count as confirmed).
+    function isOwner(userId) {
+      return request.auth != null
+             && request.auth.uid == userId
+             && request.auth.token.email_verified == true;
     }
-    // Everything else is closed.
+    // One document per signed-in user: vaults/{their uid}. Nobody else can read or write it.
+    match /vaults/{userId} {
+      allow read, write: if isOwner(userId);
+    }
+    // Where to send this user's payment reminders. The email must be the one they signed in with.
+    match /reminders/{userId} {
+      allow read, delete: if isOwner(userId);
+      allow create, update: if isOwner(userId)
+                            && request.resource.data.email == request.auth.token.email;
+    }
+    // The public key the app needs to turn on notifications. Only the reminder job writes it.
+    match /config/push {
+      allow get: if request.auth != null;
+    }
+    // Everything else is closed, including server/push, which holds the reminder job's private key.
     match /{document=**} {
       allow read, write: if false;
     }

@@ -60,3 +60,20 @@ self.addEventListener('fetch', e => {
     else if (url.pathname.startsWith('/assets/')) e.respondWith(savedFirst(request));
   } else if (LIBRARIES.includes(url.origin)) e.respondWith(savedFirst(request));
 });
+
+// Payment reminders, sent by the daily job in reminders/. iPhone requires every push to show a notification.
+self.addEventListener('push', e => {
+  let note = {};
+  try { note = e.data.json().notification || {}; } catch { /* shown with the default words below */ }
+  e.waitUntil(self.registration.showNotification(note.title || 'A payment is coming up', {
+    body: note.body || 'Open My money to see it.', tag: note.tag || 'payments', icon: '/icons/icon-192.png'
+  }));
+});
+
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil((async () => {
+    const [open] = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    if (open) await open.focus(); else await self.clients.openWindow('/');
+  })());
+});
