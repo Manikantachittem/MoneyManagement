@@ -1,7 +1,7 @@
 import "../config.js";
 import "./style.css";
 import {n,ym,ymd,pdate,isCredit,nextDue,daysTo,dues as duesOf} from "./dues.js";
-import {leastAmount,suggest,recordPayment,undoPayment} from "./pay.js";
+import {leastAmount,recordPayment,undoPayment} from "./pay.js";
 
 const firebase = window.firebase;
 
@@ -159,27 +159,20 @@ function edit(kind,id){const it=id?state.items.find(i=>i.id===id):{kind};if(!it)
   change();toast(id?'Saved':'Added '+o.name)})}
 
 const swap=o=>{state.items=state.items.map(i=>i.id===o.id?o:i)};
-// Asks what was paid. The payment comes off the balance: for the minimum due, the new figures are shown and can be typed over;
-// for any other amount they are worked out and saved without asking.
+// Asks what was paid: the minimum due (or a loan's monthly payment), or another amount. The new balance and minimum are worked out from it.
 function payForm(it,month){const c=isCredit(it),least=leastAmount(it,month),q=s=>$('#ff').querySelector(s);
  const facts=[it.balance!==''&&it.balance!=null?m(n(it.balance))+' owed':'',least?m(least)+(c?' minimum due':' due this month'):''].filter(Boolean).join(' · ');
- $('#toast').classList.remove('on'); // an Undo pressed now would clash with the figures in this form
+ $('#toast').classList.remove('on'); // an Undo pressed now would clash with this payment
  modal('Mark '+it.name+' paid',`${facts?`<p class="note">${facts}</p>`:''}${least?`<fieldset class="yn w2"><legend>How much did you pay?</legend><label><input type="radio" name="pick" value="least">${c?'Minimum due':'Monthly payment'}, ${m(least)}</label><label><input type="radio" name="pick" value="other">Other amount</label></fieldset>`:''}
- <div class="f one w2" id="pother"${least?' hidden':''}>${field({k:'paid',l:'Amount you paid',t:'money'},{})}</div><div class="f one w2" id="pnew" hidden><p class="note">Check these against your bank and change them if they differ.</p>${field({k:'balance',l:'Balance owed now',t:'money'},{})}${field({k:'minDue',l:c?'Minimum due now':'Monthly payment',t:'money'},{})}</div>`,'Save payment',fd=>{
-  const pick=least?fd.get('pick'):'other',num=k=>{const v=String(fd.get(k)??'').trim();return v===''?'':n(v)};
+ <div class="w2" id="pother"${least?' hidden':''}>${field({k:'paid',l:'Amount you paid',t:'money'},{})}</div>`,'Save payment',fd=>{
+  const pick=least?fd.get('pick'):'other';
   if(!pick)return 'Choose how much you paid.';
-  const min=pick==='least',paid=min?least:num('paid'),{balance,minDue}=min?{balance:num('balance'),minDue:num('minDue')}:suggest(it,paid);
+  const paid=pick==='least'?least:n(fd.get('paid'));
   if(!(paid>0))return 'Enter the amount you paid.';
-  if(min&&balance===''&&(c||it.balance))return 'Enter the balance owed now, or 0 if nothing is left.';
-  if(minDue<0)return (c?'Minimum due':'Monthly payment')+" can't be less than 0.";
-  const o=recordPayment(it,month,{paid,balance,minDue});swap(o);change();
-  toast(o.paidFor===month?'Marked '+it.name+' paid'+(balance===''?'':'. '+money(n(balance))+' still owed'):'Saved. Still due: '+money(least-paid)+(c?' short of the minimum':' left this month'),()=>swap(it))});
- const typed=new Set(),show=()=>{const pick=q('[name=pick]:checked');if(least&&!pick)return;const min=!!pick&&pick.value==='least';$('#fnote').textContent='';
-  q('#pother').hidden=min;q('#pnew').hidden=!min;if(!min)return;
-  const s=suggest(it,least);for(const k of ['balance','minDue'])if(!typed.has(k))q(`[name=${k}]`).value=s[k]};
- for(const el of $('#ff').querySelectorAll('[name=pick]'))el.onchange=show;
- q('[name=paid]').oninput=show;show();
- for(const k of ['balance','minDue'])q(`[name=${k}]`).oninput=()=>typed.add(k)}
+  const o=recordPayment(it,month,paid);swap(o);change();
+  toast(o.paidFor===month?'Marked '+it.name+' paid'+(o.balance===''?'':'. '+money(n(o.balance))+' still owed'):'Saved. Still due: '+money(least-paid)+(c?' short of the minimum':' left this month'),()=>swap(it))});
+ for(const el of $('#ff').querySelectorAll('[name=pick]'))el.onchange=()=>{q('#pother').hidden=el.value==='least';$('#fnote').textContent=''};
+ q('[name=paid]').oninput=()=>{$('#fnote').textContent=''}}
 
 function sampleData(){const t=today(),dd=k=>(t.getDate()+k-1)%28+1,fd=new Date(t);fd.setDate(fd.getDate()+45);
  return [{kind:'card',name:'Everyday cashback',issuer:'Sample Bank',type:'Credit',network:'Visa',last4:'4821',limit:5000,balance:1240,minDue:60,dueDay:dd(4)},

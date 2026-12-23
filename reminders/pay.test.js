@@ -1,26 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { dues, toRemind } from '../src/dues.js';
-import { leastAmount, recordPayment, suggest, undoPayment } from '../src/pay.js';
+import { afterPayment, leastAmount, recordPayment, undoPayment } from '../src/pay.js';
 
 const card = { kind: 'card', type: 'Credit', name: 'Visa', balance: 500, minDue: 25, dueDay: 28 };
 const loan = { kind: 'account', type: 'Loan', name: 'Car loan', balance: 6200, minDue: 310, dueDay: 28 };
 const day = new Date(2026, 11, 25), next = new Date(2027, 0, 25), YM = '2026-12';
-const pay = (i, paid, latest = {}) => recordPayment(i, YM, { paid, ...suggest(i, paid), ...latest });
+const pay = (i, paid) => recordPayment(i, YM, paid);
 
 test('takes the payment off the balance', () => {
-  assert.deepEqual(suggest(card, 500), { balance: 0, minDue: 0 });
-  assert.deepEqual(suggest(card, 100.1), { balance: 399.9, minDue: 0 });
-  assert.deepEqual(suggest(card, 10), { balance: 490, minDue: 15 });
-  assert.deepEqual(suggest(card, 900), { balance: 0, minDue: 0 });
-  assert.deepEqual(suggest(loan, 310), { balance: 5890, minDue: 310 });
-  assert.deepEqual(suggest({ ...loan, balance: '' }, 310), { balance: '', minDue: 310 });
-});
-
-test('uses the balance the person typed as it is', () => {
-  const o = pay(card, 100, { balance: 450, minDue: 30 });
-  assert.equal(o.balance, 450);
-  assert.equal(o.minDue, 30);
+  assert.deepEqual(afterPayment(card, 500), { balance: 0, minDue: 0 });
+  assert.deepEqual(afterPayment(card, 100.1), { balance: 399.9, minDue: 0 });
+  assert.deepEqual(afterPayment(card, 10), { balance: 490, minDue: 15 });
+  assert.deepEqual(afterPayment(card, 900), { balance: 0, minDue: 0 });
+  assert.deepEqual(afterPayment(loan, 310), { balance: 5890, minDue: 310 });
+  assert.deepEqual(afterPayment({ ...loan, balance: '' }, 310), { balance: '', minDue: 310 });
 });
 
 test('a card paid in full shows as paid, then has nothing due next month', () => {
