@@ -2,7 +2,9 @@
 
 Sends one email and one phone notification each morning, from 5 days before a card or loan payment is due through the due date. Everyone who uses the app gets reminders for their own payments. Email is on by default, to the confirmed address they registered with, and phone notifications are on once they allow them on their device. Both can be turned off in the app's settings, and each email links there.
 
-Tapping **Mark paid** in the app stops them for that payment. Credit cards with nothing owed, fixed deposits and sample data are left out.
+It also emails people when a credit card's new bill comes out: on the card's billing date and the next two days, until they enter the bill's balance and minimum due in the app. Recording a payment doesn't count as entering the bill. Payments and bills on the same day go in one email. Cards without a billing date get none of these.
+
+Tapping **Mark paid** in the app stops them for that payment, as long as you paid at least the card's minimum due or the loan's monthly payment. Credit cards with nothing owed or a bill entered with a minimum due of 0, fixed deposits and sample data are left out.
 
 GitHub Actions runs the job (`.github/workflows/reminders.yml`) every hour. Each person gets theirs at the first run after 8 AM in their own time zone, once a day. If GitHub skips a run, the next one catches up, until 9 PM. It needs no paid Firebase plan.
 

@@ -1,6 +1,8 @@
 import "../config.js";
 import "./style.css";
 import {n,ym,ymd,pdate,isCredit,nextDue,daysTo,dues as duesOf} from "./dues.js";
+import {afterEdit,billMissing,needsBill,hasFigure,enterBill,lastBill} from "./bills.js";
+import {leastAmount,recordPayment,undoPayment} from "./pay.js";
 
 const firebase = window.firebase;
 
@@ -27,7 +29,7 @@ const fdate=d=>d.toLocaleDateString(undefined,{day:'numeric',month:'short',year:
 const items=k=>state.items.filter(i=>i.kind===k);
 const TYPES={card:['Credit','Debit'],account:['Savings','Checking / current','Fixed deposit','Wallet','Loan'],invest:['Stocks','Mutual funds','ETFs','Bonds','Retirement','Crypto','Gold','Real estate','Other']};
 const F={
- card:[{k:'name',l:'Card name',req:1,w:1,ph:'e.g. Travel rewards'},{k:'issuer',l:'Bank or issuer'},{k:'type',l:'Type',opt:TYPES.card},{k:'network',l:'Network',opt:['Visa','Mastercard','RuPay','Amex','Discover','Other']},{k:'last4',l:'Last 4 digits only',t:'last4'},{k:'limit',l:'Credit limit',t:'money',if:'type=Credit'},{k:'balance',l:'Amount owed now',t:'money',if:'type=Credit'},{k:'minDue',l:'Minimum due',t:'money',if:'type=Credit'},{k:'dueDay',l:'Payment due day (1 to 31)',t:'day',if:'type=Credit'},{k:'note',l:'Note',w:1}],
+ card:[{k:'name',l:'Card name',req:1,w:1,ph:'e.g. Travel rewards'},{k:'issuer',l:'Bank or issuer'},{k:'type',l:'Type',opt:TYPES.card},{k:'network',l:'Network',opt:['Visa','Mastercard','RuPay','Amex','Discover','Other']},{k:'last4',l:'Last 4 digits only',t:'last4'},{k:'limit',l:'Credit limit',t:'money',if:'type=Credit'},{k:'billDay',l:'Billing date, day of the month (1 to 31)',t:'day',if:'type=Credit'},{k:'dueDay',l:'Payment due day (1 to 31)',t:'day',if:'type=Credit'},{k:'note',l:'Note',w:1}],
  account:[{k:'name',l:'Account name',req:1,w:1,ph:'e.g. Main savings'},{k:'bank',l:'Bank'},{k:'type',l:'Type',opt:TYPES.account},{k:'last4',l:'Account last 4 digits',t:'last4'},{k:'balance',l:'Balance (amount owed for a loan)',t:'money'},{k:'rate',l:'Interest rate %',t:'num'},{k:'matures',l:'Matures on',t:'date',if:'type=Fixed deposit'},{k:'minDue',l:'Monthly payment',t:'money',if:'type=Loan'},{k:'dueDay',l:'Payment due day (1 to 31)',t:'day',if:'type=Loan'},{k:'note',l:'Note',w:1}],
  invest:[{k:'name',l:'Holding',req:1,w:1,ph:'e.g. Global index fund'},{k:'type',l:'Type',opt:TYPES.invest},{k:'platform',l:'Platform or broker'},{k:'invested',l:'Amount invested',t:'money'},{k:'value',l:'Current value',t:'money'},{k:'units',l:'Units or quantity',t:'num'},{k:'note',l:'Note',w:1}]};
 const NAME={card:'card',account:'account',invest:'investment'};
@@ -50,11 +52,13 @@ function initial(){try{if(!sbUser)return 'M';return ((sbUser.displayName||sbUser
 const GRAD={Visa:'linear-gradient(135deg,#0ea5e9,#6366f1)',Mastercard:'linear-gradient(135deg,#1e293b,#475569)',Amex:'linear-gradient(135deg,#0f766e,#22d3ee)',RuPay:'linear-gradient(135deg,#ea580c,#7c3aed)',Discover:'linear-gradient(135deg,#b45309,#f59e0b)'};
 
 function dueRow(x){const dl=daysTo(x.d,today());const when=x.paid?'Paid':dl===0?'due today':dl===1?'due tomorrow':'in '+dl+' days';
- return `<div class="bill ${x.paid?'paid':''}"><div class="dd ${!x.paid&&!x.info&&dl<=5?'hot':''}">${x.d.getDate()}<small>${esc(x.d.toLocaleDateString(undefined,{month:'short'}))}</small></div><div class="grow"><b>${esc(x.i.name)}</b><span class="sub">${esc(x.what)}${x.i.last4?' ··'+esc(x.i.last4):''} · ${when}</span></div><div class="amt">${x.amt?m(x.amt):''}${x.info?'':`<br><button class="pill" data-paid="${esc(x.i.id)}" data-ym="${ym(x.d)}">${x.paid?'Undo':'Mark paid'}</button>`}</div></div>`}
+ return `<div class="bill ${x.paid?'paid':''}"><div class="dd ${!x.paid&&!x.info&&!x.none&&dl<=5?'hot':''}">${x.d.getDate()}<small>${esc(x.d.toLocaleDateString(undefined,{month:'short'}))}</small></div><div class="grow"><b>${esc(x.i.name)}</b><span class="sub">${esc(x.what)}${x.i.last4?' ··'+esc(x.i.last4):''} · ${when}</span></div><div class="amt">${x.none?'<span class="sub">No minimum due</span>':x.amt?m(x.amt)+(x.full?'<span class="sub">full balance</span>':''):''}${x.info?'':`${x.full||x.none?'':'<br>'}<button class="pill" data-paid="${esc(x.i.id)}" data-ym="${ym(x.d)}">${x.paid?'Undo':'Mark paid'}</button>`}</div></div>`}
 
+// Cards whose new bill hasn't been entered yet, and new cards with no figures at all.
+const billRows=()=>items('card').filter(i=>needsBill(i,today())).map(i=>{const d=lastBill(i,today());return `<div class="bill">${d?`<div class="dd">${d.getDate()}<small>${esc(d.toLocaleDateString(undefined,{month:'short'}))}</small></div>`:ico('card','p')}<div class="grow"><b>${esc(i.name)}</b><span class="sub">${d?'New bill':'No bill yet'}${tail(i)} · add its balance and minimum due</span></div><div class="amt"><button class="pill" data-bill="${esc(i.id)}">Enter bill</button></div></div>`}).join('');
 function hero(title,big,extra){return `<section class="hero">${big}${extra||''}</section>`}
 
-function vOverview(){const T=totals(),D=dues(),nm=who();
+function vOverview(){const T=totals(),D=dues(),bills=billRows(),nm=who();
  const greet=esc(hello()+(nm?', '+nm:''));
  if(!state.items.length)return hero(greet,`<p class="lbl">Net worth</p><p class="big">${m(0,0)}</p>`)+`<div class="sheet"><div class="w empty wide"><h2>Let's add your money</h2><p style="margin:0">Add your cards, bank accounts and investments to see your net worth, what's due and where your money sits.</p><div class="acts"><button class="btn pri" data-add="card">Add a card</button><button class="btn" data-add="account">Add an account</button><button class="btn" data-add="invest">Add an investment</button></div><p class="note">Want to look around first? <button class="link" data-act="sample">Load sample data</button></p></div></div>`;
  const A=Object.entries(T.al).sort((a,b)=>b[1]-a[1]),tot=A.reduce((s,e)=>s+e[1],0),gain=T.inv-T.cost;
@@ -63,7 +67,7 @@ function vOverview(){const T=totals(),D=dues(),nm=who();
  const hold=state.items.filter(i=>(i.kind==='invest')||(i.kind==='account'&&i.type!=='Loan')).map(i=>({i,v:n(i.kind==='invest'?i.value:i.balance)})).filter(h=>h.v>0).sort((a,b)=>b.v-a.v).slice(0,5);
  const meter=(b,l)=>`<div class="mt"><i class="${b/l>.3?'hot':''}" style="width:${Math.min(100,b/l*100)}%"></i></div>`;
  return hero(greet,`<p class="lbl">Net worth</p><p class="big">${m(T.net,0)}</p>`,(T.cost?`<span class="chip">${gain>=0?'▲':'▼'} ${m(Math.abs(gain),0)} on investments (${pct(gain/T.cost)})</span>`:'')+`<div class="trio"><div><span>Cash and deposits</span><b>${m(T.cash,0)}</b></div><div><span>Investments</span><b>${m(T.inv,0)}</b></div><div><span>You owe</span><b>${m(T.debt,0)}</b></div></div>`)+`<div class="sheet">
- <div class="w"><h2>Coming up</h2>${D.length?D.slice(0,6).map(dueRow).join(''):'<p class="note" style="margin:0">Add a payment due day to a credit card or loan and it shows up here.</p>'}${remindPrompt(D)}</div>
+ <div class="w"><h2>Coming up</h2>${bills}${D.length?D.slice(0,6).map(dueRow).join(''):bills?'':'<p class="note" style="margin:0">Add a payment due day to a credit card or loan and it shows up here.</p>'}${remindPrompt(D)}</div>
  ${tot?`<div class="w"><h2>Where it sits <span class="sub">${esc(mk(tot))} in assets</span></h2><div class="donut"><div class="ring" role="img" aria-label="${esc(A.map(([k,v])=>k+' '+pct(v/tot)).join(', '))}" style="background:conic-gradient(${ring})"><i><b>${esc(mk(tot))}</b>assets</i></div><ul class="lg">${A.map(([k,v],x)=>`<li><s style="background:${PAL[x%PAL.length]}"></s>${esc(k)}<em>${pct(v/tot)}</em></li>`).join('')}</ul></div></div>`:''}
  ${cc.length?`<div class="w"><h2>Credit card use <a href="#cards">See cards</a></h2><div class="row"><div class="t"><b>All cards</b><span>${pct(bal/lim)} · ${m(bal,0)} of ${m(lim,0)}</span></div>${meter(bal,lim)}</div>${cc.map(c=>`<div class="row"><div class="t"><span>${esc(c.name)}${tail(c)}</span><span>${pct(n(c.balance)/n(c.limit))}</span></div>${meter(n(c.balance),n(c.limit))}</div>`).join('')}<p class="note">Bars turn red above 30% of the limit, a level many lenders watch.</p></div>`:''}
  ${hold.length?`<div class="w"><h2>Top holdings <a href="#investments">See all</a></h2>${hold.map(h=>`<div class="item">${ico(h.i.kind==='invest'?'chart':'bank',h.i.kind==='invest'?'p':'g')}<div class="grow"><b>${esc(h.i.name)}</b><span class="sub">${esc(h.i.type||'')}</span></div><div class="amt">${m(h.v,0)}</div></div>`).join('')}</div>`:''}
@@ -74,10 +78,10 @@ function vList(kind){const L=items(kind),T=totals(),t=today();
  const extra=kind==='account'&&T.loan?`<span class="chip">Loans owed ${m(T.loan,0)}</span>`:kind==='invest'&&T.cost?`<span class="chip">${T.inv>=T.cost?'▲':'▼'} ${m(Math.abs(T.inv-T.cost),0)} on ${m(T.cost,0)} invested</span>`:'';
  const head=hero(cfg[0],`<p class="lbl">${cfg[1]}</p><p class="big">${m(cfg[2],0)}</p>`,extra);
  if(!L.length)return head+`<div class="sheet"><div class="w empty wide"><p style="margin:0">No ${NAME[kind]}s yet.</p><div class="acts"><button class="btn pri" data-add="${kind}">Add your first ${NAME[kind]}</button></div></div></div>`;
- const act=i=>`<div class="acts"><button class="mini" data-edit="${esc(i.id)}">Edit</button><button class="mini del" data-del="${esc(i.id)}">Delete</button></div>`;
+ const act=i=>`<div class="acts">${isCredit(i)?`<button class="mini" data-bill="${esc(i.id)}">${needsBill(i,t)?'Enter bill':'Update bill'}</button>`:''}<button class="mini" data-edit="${esc(i.id)}">Edit</button><button class="mini del" data-del="${esc(i.id)}">Delete</button></div>`;
  const nt=i=>i.note?`<span class="sub">${esc(i.note)}</span>`:'';
  if(kind==='card')return head+`<div class="sheet"><div class="w wide"><h2>${L.length} card${L.length>1?'s':''}<button class="pill" data-add="card">+ Add card</button></h2><div class="cards">${L.map(i=>{const c=isCredit(i),day=parseInt(i.dueDay),lim=n(i.limit),b=n(i.balance);
-  return `<div class="cardwrap"><div class="cc" style="background:${GRAD[i.network]||'linear-gradient(135deg,#4f46e5,#7c3aed)'}"><div class="top"><span>${esc(i.issuer||i.name)}</span><span>${esc((i.network||'').toUpperCase())}</span></div><div class="chp"></div><div class="num">•••• ${esc(i.last4||'····')}</div><div class="bt"><div><span>${esc(i.name)}</span>${c?`<b>${m(b)} owed</b>`:'<b>Debit card</b>'}</div>${c&&day?`<div style="text-align:right"><span>Due</span><b>${esc(fdate(nextDue(day,t)))}</b></div>`:''}</div>${c&&lim?`<div><div class="ut"><i style="width:${Math.min(100,b/lim*100)}%"></i></div><span style="font-size:12px;opacity:.85">${pct(b/lim)} of ${m(lim,0)} limit used</span></div>`:''}</div>${nt(i)}${act(i)}</div>`}).join('')}</div></div></div>`;
+  return `<div class="cardwrap"><div class="cc" style="background:${GRAD[i.network]||'linear-gradient(135deg,#4f46e5,#7c3aed)'}"><div class="top"><span>${esc(i.issuer||i.name)}</span><span>${esc((i.network||'').toUpperCase())}</span></div><div class="chp"></div><div class="num">•••• ${esc(i.last4||'····')}</div><div class="bt"><div><span>${esc(i.name)}</span>${c?`<b>${hasFigure(i.balance)?m(b)+' owed':'No bill entered yet'}</b>`:'<b>Debit card</b>'}</div>${c&&day?`<div style="text-align:right"><span>Due</span><b>${esc(fdate(nextDue(day,t)))}</b></div>`:''}</div>${c&&lim?`<div><div class="ut"><i style="width:${Math.min(100,b/lim*100)}%"></i></div><span style="font-size:12px;opacity:.85">${pct(b/lim)} of ${m(lim,0)} limit used</span></div>`:''}</div>${nt(i)}${act(i)}</div>`}).join('')}</div></div></div>`;
  if(kind==='account')return head+`<div class="sheet"><div class="w wide"><h2>${L.length} account${L.length>1?'s':''}<button class="pill" data-add="account">+ Add account</button></h2>${L.map(i=>{const ln=i.type==='Loan',md=pdate(i.matures);
   return `<div class="item" style="flex-wrap:wrap">${ico(ln?'loan':'bank',ln?'r':'g')}<div class="grow"><b>${esc(i.name)}</b><span class="sub">${esc([i.type||'Savings',i.bank].filter(Boolean).join(' · '))}${tail(i)}${i.rate!==''&&i.rate!=null?' · '+esc(n(i.rate))+'%':''}${md?' · matures '+esc(fdate(md)):''}${ln&&n(i.minDue)?' · '+m(n(i.minDue))+'/month':''}</span>${nt(i)}</div><div class="amt" style="color:${ln?'var(--neg)':'inherit'}">${ln?'−':''}${m(n(i.balance))}</div><div style="flex-basis:100%">${act(i)}</div></div>`}).join('')}</div></div>`;
  return head+`<div class="sheet"><div class="w wide"><h2>${L.length} holding${L.length>1?'s':''}<button class="pill" data-add="invest">+ Add investment</button></h2>${L.map(i=>{const g=n(i.value)-n(i.invested),inv=n(i.invested);
@@ -151,11 +155,39 @@ function edit(kind,id){const it=id?state.items.find(i=>i.id===id):{kind};if(!it)
   for(const f of F[kind]){let v=String(fd.get(f.k)??'').trim();const l=$('#ff').querySelector(`[name="${f.k}"]`).closest('label');if(l.hidden)v='';if(['money','num','day'].includes(f.t))v=v===''?'':n(v);o[f.k]=v}
   if(!o.name)return 'Give it a name.';
   if(o.last4&&!/^\d{4}$/.test(o.last4))return 'Last 4 digits should be exactly 4 numbers.';
-  if(o.dueDay!==''&&(o.dueDay<1||o.dueDay>31||o.dueDay%1))return 'Due day should be a whole number from 1 to 31.';
+  for(const [k,l] of [['dueDay','Due day'],['billDay','Billing date']]){const v=o[k]??'';if(v!==''&&(v<1||v>31||v%1))return l+' should be a whole number from 1 to 31.'}
   for(const f of F[kind])if(typeof o[f.k]==='string'&&/(\d[ -]?){9,}/.test(o[f.k]))return 'That looks like a full card or account number. Keep only the last 4 digits.';
   delete o.sample;
-  if(id)state.items=state.items.map(i=>i.id===id?o:i);else state.items.push(o);
-  change();toast(id?'Saved':'Added '+o.name)})}
+  const saved=kind==='card'?afterEdit(it,o,today()):o;
+  if(id)swap(saved);else state.items.push(saved);
+  change();toast(id?'Saved':'Added '+o.name+(needsBill(saved,today())?'. Tap Enter bill to add its balance':''))})}
+
+// The only place to enter or correct a card's balance and minimum due. For a new bill the fields start empty, so last month's
+// figures can't be saved by mistake. Otherwise they show what is saved now.
+function billForm(it){const d=lastBill(it,today()),c=hasFigure,fresh=needsBill(it,today()),was=fresh?{}:it;
+ const last=[c(it.balance)?m(n(it.balance))+' owed':'',c(it.minDue)?m(n(it.minDue))+' minimum':''].filter(Boolean).join(' · ');
+ modal((fresh?'New bill for ':'Update bill for ')+it.name,`<p class="note">${d?'Bill of '+esc(fdate(d))+'. ':''}${fresh&&last?'Saved now: '+last+'.':''}</p>${field({k:'balance',l:fresh?'Balance on the bill':'Balance owed now',t:'money'},was)}${field({k:'minDue',l:'Minimum due',t:'money'},was)}`,'Save bill',fd=>{
+  const b=String(fd.get('balance')??'').trim(),q=String(fd.get('minDue')??'').trim();
+  if(b===''||n(b)<0)return 'Enter the balance on the bill. Use 0 if you owe nothing.';
+  if(n(b)>0&&(q===''||n(q)<0))return 'Enter the minimum due. Use 0 if the bill has none.';
+  if(n(q)>n(b))return 'The minimum due is more than the balance. Check both amounts.';
+  swap(enterBill(it,n(b),n(q),today()));change();toast('Bill saved for '+it.name+(n(b)>0&&n(q)===0?'. No minimum due, so no payment reminders for it':''),()=>swap(it))})}
+
+const swap=o=>{state.items=state.items.map(i=>i.id===o.id?o:i)};
+// Asks what was paid: the minimum due (or a loan's monthly payment), or another amount. The new balance and minimum are worked out from it.
+function payForm(it,month){const c=isCredit(it),least=leastAmount(it,month),q=s=>$('#ff').querySelector(s);
+ const facts=[it.balance!==''&&it.balance!=null?m(n(it.balance))+' owed':'',least?m(least)+(c?' minimum due':' due this month'):''].filter(Boolean).join(' · ');
+ $('#toast').classList.remove('on'); // an Undo pressed now would clash with this payment
+ modal('Mark '+it.name+' paid',`${facts?`<p class="note">${facts}</p>`:''}${least?`<fieldset class="yn w2"><legend>How much did you pay?</legend><label><input type="radio" name="pick" value="least">${c?'Minimum due':'Monthly payment'}, ${m(least)}</label><label><input type="radio" name="pick" value="other">Other amount</label></fieldset>`:''}
+ <div class="w2" id="pother"${least?' hidden':''}>${field({k:'paid',l:'Amount you paid',t:'money'},{})}</div>`,'Save payment',fd=>{
+  const pick=least?fd.get('pick'):'other';
+  if(!pick)return 'Choose how much you paid.';
+  const paid=pick==='least'?least:n(fd.get('paid'));
+  if(!(paid>0))return 'Enter the amount you paid.';
+  const o=recordPayment(it,month,paid);swap(o);change();
+  toast(o.paidFor===month?'Marked '+it.name+' paid'+(o.balance===''?'':'. '+money(n(o.balance))+' still owed'):'Saved. Still due: '+money(least-paid)+(c?' short of the minimum':' left this month'),()=>swap(it))});
+ for(const el of $('#ff').querySelectorAll('[name=pick]'))el.onchange=()=>{q('#pother').hidden=el.value==='least';$('#fnote').textContent=''};
+ q('[name=paid]').oninput=()=>{$('#fnote').textContent=''}}
 
 function sampleData(){const t=today(),dd=k=>(t.getDate()+k-1)%28+1,fd=new Date(t);fd.setDate(fd.getDate()+45);
  return [{kind:'card',name:'Everyday cashback',issuer:'Sample Bank',type:'Credit',network:'Visa',last4:'4821',limit:5000,balance:1240,minDue:60,dueDay:dd(4)},
@@ -174,8 +206,9 @@ function sampleData(){const t=today(),dd=k=>(t.getDate()+k-1)%28+1,fd=new Date(t
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
  if(d.add)edit(d.add);
  else if(d.edit){const it=state.items.find(i=>i.id===d.edit);if(it)edit(it.kind,it.id)}
+ else if(d.bill){const it=state.items.find(i=>i.id===d.bill);if(it)billForm(it)}
  else if(d.del){const ix=state.items.findIndex(i=>i.id===d.del);if(ix<0)return;const [it]=state.items.splice(ix,1);change();toast('Deleted '+it.name,()=>state.items.splice(ix,0,it))}
- else if(d.paid){const it=state.items.find(i=>i.id===d.paid);if(!it)return;const was=it.paidFor||'';it.paidFor=it.paidFor===d.ym?'':d.ym;change();toast(it.paidFor?'Marked '+it.name+' paid':'Marked unpaid',()=>{it.paidFor=was})}
+ else if(d.paid){const it=state.items.find(i=>i.id===d.paid);if(!it)return;if(it.paidFor===d.ym){swap(undoPayment(it,d.ym));change();toast('Marked unpaid',()=>swap(it))}else payForm(it,d.ym)}
  else if(d.act==='sample'){state.items.push(...sampleData());change()}
  else if(d.act==='unsample'){const old=state.items;state.items=old.filter(i=>!i.sample);change();toast('Sample data removed',()=>{state.items=old})}
  else if(d.act==='copy'){const txt=JSON.stringify(state);const show=()=>modal('Your backup','<p>Select all of this text and copy it somewhere safe.</p><label class="w2">Backup<textarea readonly>'+esc(txt)+'</textarea></label>','Done',()=>{});
@@ -183,8 +216,11 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
  else if(d.act==='restore')modal('Restore from backup','<p>Paste a backup you copied earlier. It replaces everything here now.</p><label class="w2">Backup text<textarea name="b"></textarea></label>','Restore',fd=>{let o;try{o=JSON.parse(String(fd.get('b')))}catch(err){return 'That text is not a valid backup.'}if(!o||!Array.isArray(o.items))return 'That text is not a valid backup.';const old=state;state=normalize(o);change();toast('Backup restored',()=>{state=old})});
  else if(d.act==='wipe')modal('Delete all data?','<p>This removes every card, account and investment. You can undo for a few seconds afterwards.</p>','Delete everything',()=>{const old=state.items;state.items=[];change();toast('All data deleted',()=>{state.items=old})},true)});
 window.addEventListener('hashchange',()=>{render();openFromEmail()});
-// Reminder emails link to #reminders so people can turn them off. It opens once they are signed in.
-function openFromEmail(){if(location.hash!=='#reminders'||mode!=='sb')return;history.replaceState(null,'','#overview');openSettings();setTimeout(()=>$('#rem')?.scrollIntoView({block:'center'}),50)}
+// Reminder emails link to #reminders, to turn them off, and to #bill=<card>, to enter its new bill. They open once the person is signed in.
+function openFromEmail(){const bill=/^#bill=(.+)$/.exec(location.hash);if(mode!=='sb'||!(bill||location.hash==='#reminders'))return;
+ history.replaceState(null,'','#overview');
+ if(bill){const it=items('card').find(i=>encodeURIComponent(i.id)===bill[1]);if(it)billForm(it);return}
+ openSettings();setTimeout(()=>$('#rem')?.scrollIntoView({block:'center'}),50)}
 window.addEventListener('offline',showOffline);
 window.addEventListener('online',()=>{showOffline();if(mode==='loading'&&sbUser)openVault()});
 
@@ -227,7 +263,7 @@ async function loadReminders(){const uid=sbUser.uid,tz=Intl.DateTimeFormat().res
 function vReminders(){
  const row=(t,s,b)=>`<div class="item"><div class="grow"><b>${t}</b><span class="sub">${s}</span></div>${b}</div>`,
   sw=(act,on)=>`<button type="button" class="pill" data-act="${act}"${remBusy?' disabled':''}>${on?'Turn off':'Turn on'}</button>`;
- let out='<b>Payment reminders</b><p class="note" style="margin:2px 0 4px">Every morning from 5 days before a card or loan payment is due, through the due date. Mark it paid to stop them sooner.</p>';
+ let out='<b>Payment reminders</b><p class="note" style="margin:2px 0 4px">Every morning from 5 days before a card or loan payment is due, through the due date. Mark it paid to stop them sooner. You also get an email when a card\'s new bill comes out, on its billing date and the next two days, until you enter the bill.</p>';
  if(!rem)return out+`<p class="note" style="margin:0">${esc(remErr||'Loading…')}</p>`;
  out+=row('Email',rem.emailOn===false?'Off':(pushKey?'On, to ':'Starts once the reminder job is set up, to ')+esc(sbUser.email),sw('remmail',rem.emailOn!==false));
  if(!PUSH)out+=INSTALL?'<p class="note">For notifications on this iPhone, add the app to your Home Screen first: in Safari, tap Share, then Add to Home Screen.</p>':row('Notifications here','This browser does not support them','');

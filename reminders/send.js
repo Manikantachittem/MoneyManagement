@@ -6,6 +6,7 @@ import { FieldPath, FieldValue, Firestore } from '@google-cloud/firestore';
 import { JWT } from 'google-auth-library';
 import nodemailer from 'nodemailer';
 import * as webpush from 'web-push';
+import { billsToEnter } from '../src/bills.js';
 import { toRemind, ymd } from '../src/dues.js';
 import { buildMessage, pushPayload, testMessage } from './message.js';
 
@@ -109,25 +110,27 @@ export async function run({ db, mailer, sender, testEmail, sendPush, listUsers, 
       const devices = Object.entries(person.devices || {}).filter(([, d]) => isPushService(d?.endpoint) && (test || d.last !== day));
       if (!wantsEmail && !devices.length) continue;
 
-      let msg = testMessage(url);
+      let msg = testMessage(url, today), push = true;
       if (!test) {
         const vault = (await db.doc(`vaults/${doc.id}`).get()).data();
-        const payments = toRemind(Array.isArray(vault?.items) ? vault.items.filter(i => i && typeof i === 'object') : [], today);
-        if (!payments.length) continue;
-        msg = buildMessage(payments, today, vault.currency || 'USD', url);
+        const items = Array.isArray(vault?.items) ? vault.items.filter(i => i && typeof i === 'object') : [];
+        const payments = toRemind(items, today), bills = wantsEmail ? billsToEnter(items, today) : [];
+        if (!payments.length && !bills.length) continue;
+        msg = buildMessage(payments, today, vault.currency || 'USD', url, bills);
+        push = payments.length > 0; // new bills are only sent by email
       }
 
       if (wantsEmail && (!emailOpen || sentToday >= maxEmails)) count.waiting++;
       else if (wantsEmail) {
         try {
-          await mailer.sendMail({ from: { name: 'My money', address: sender }, to: { name: '', address: person.email }, subject: msg.title, text: msg.text, html: msg.html });
+          await mailer.sendMail({ from: { name: 'My money', address: sender }, to: { name: '', address: person.email }, subject: msg.subject, text: msg.text, html: msg.html });
           count.emails++; sentToday++;
           await tally.set({ day: utcDay, count: sentToday });
           if (!test) await ref.update({ lastEmail: day });
         } catch (err) { problem('Email', err); if (stopsAllEmail(err)) emailOpen = false; }
       }
 
-      for (const [id, device] of devices) {
+      for (const [id, device] of push ? devices : []) {
         try {
           await sendPush({ endpoint: device.endpoint, keys: device.keys }, pushPayload(msg, url));
           count.notifications++;

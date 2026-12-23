@@ -3,8 +3,9 @@
 A private, single-page tracker for credit and debit cards, bank accounts, loans and investments, backed by your own Google Cloud Firestore database (through Firebase).
 
 - Net worth, asset allocation and amounts owed at a glance
-- Upcoming card and loan due dates with "mark paid"
+- Upcoming card and loan due dates with "mark paid", which asks what you paid and updates the balance and minimum due
 - Daily payment reminders by email and phone notification, from 5 days before the due date (setup: [`reminders/README.md`](reminders/README.md))
+- Emails when a card's new bill comes out, until its balance and minimum due are entered
 - Credit utilisation per card
 - Investment gain/loss
 - Backup and restore as JSON text
