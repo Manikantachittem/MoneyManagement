@@ -97,8 +97,27 @@ jobs:
       - name: Connect the app to the test project
         if: inputs.environment != 'production' # config.js already holds production's settings.
         run: |
-          firebase apps:sdkconfig WEB --project "$PROJECT" --non-interactive --json |
-            jq -er '.result.sdkConfig | select(.projectId and .apiKey) | "window.MONEY_CONFIG = \(tojson);"' > config.js
+          # Runs a Firebase command and returns its result, or shows Firebase's own error.
+          ask() {
+            local reply
+            if ! reply=$(firebase "$@" --project "$PROJECT" --non-interactive --json); then
+              echo "::error::Firebase refused \"$1\" on $PROJECT: $(jq -r '.error // .' <<< "$reply" | tr '\n' ' ')" >&2
+              echo "If the project or its access is missing, run scripts/setup-deploy.sh again. If this branch is behind main, update it: it may name an old project." >&2
+              return 1
+            fi
+            jq .result <<< "$reply"
+          }
+          # A project that was used before can hold other apps, so pick ours by name.
+          apps=$(ask apps:list WEB)
+          if ! app=$(jq -er 'first(.[] | select(.displayName == "My money")).appId' <<< "$apps"); then
+            echo "::error::$PROJECT has no web app named My money. Run scripts/setup-deploy.sh again."
+            exit 1
+          fi
+          config=$(ask apps:sdkconfig WEB "$app")
+          if ! jq -er '.sdkConfig | select(.projectId and .apiKey) | "window.MONEY_CONFIG = \(tojson);"' <<< "$config" > config.js; then
+            echo "::error::Firebase returned the web app's settings without a project ID or API key."
+            exit 1
+          fi
       - name: Build
         run: |
           npm run build
