@@ -8,8 +8,13 @@ on:
     - cron: '17 * * * *'
   workflow_dispatch:
     inputs:
+      environment:
+        description: Which site's data to use. dev and qa only ever send to the TEST_EMAIL account
+        type: choice
+        options: [production, dev, qa]
+        default: production
       test:
-        description: Send a test email and notification to the TEST_EMAIL account only
+        description: Production only. Send a sample to the TEST_EMAIL account instead of real reminders to everyone
         type: boolean
         default: true
 permissions:
@@ -17,6 +22,8 @@ permissions:
 concurrency: payment-reminders
 jobs:
   send:
+    name: Send for production
+    if: github.event_name == 'schedule' || inputs.environment == 'production'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -35,4 +42,46 @@ jobs:
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           TEST_EMAIL: ${{ secrets.TEST_EMAIL }}
-          TEST: ${{ inputs.test }}
+          # Code that isn't on main yet can only send the sample.
+          TEST: ${{ inputs.test || github.ref != 'refs/heads/main' }}
+
+  rehearse:
+    name: Try on ${{ inputs.environment }}
+    if: github.event_name == 'workflow_dispatch' && inputs.environment != 'production'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Not the deploy environments: a run here must not count as a deploy to qa, which production deploys check for.
+    environment: ${{ inputs.environment }}-reminders
+    permissions:
+      contents: read
+      id-token: write # Lets this job prove to Google which repository and environment it runs for.
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: reminders/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: reminders
+      - name: Find the site's Firebase project
+        id: target
+        env:
+          SITE: ${{ inputs.environment }}
+        run: echo "project=$(jq -er --arg name "$SITE" '.projects[$name]' .firebaserc)" >> "$GITHUB_OUTPUT"
+      # Setup, once: scripts/setup-test-reminders.sh
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          project_id: ${{ steps.target.outputs.project }}
+          workload_identity_provider: projects/327779918178/locations/global/workloadIdentityPools/github/providers/moneymanagement
+          service_account: reminder-tests@${{ steps.target.outputs.project }}.iam.gserviceaccount.com
+      - run: node send.js
+        working-directory: reminders
+        env:
+          TEST_SITE: ${{ inputs.environment }}
+          TEST_PROJECT: ${{ steps.target.outputs.project }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          TEST_EMAIL: ${{ secrets.TEST_EMAIL }}

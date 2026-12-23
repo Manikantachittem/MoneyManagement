@@ -27,6 +27,21 @@ GitHub Actions runs the job (`.github/workflows/reminders.yml`) every hour. Each
 6. **Run it once:** [Payment reminders](https://github.com/Manikantachittem/moneymanagement/actions/workflows/reminders.yml) > *Run workflow*. The test goes only to the `TEST_EMAIL` account, once it has signed in to the app.
 7. **Turn on notifications on the iPhone:** open My money from the Home Screen, sign in, tap the round button at the top right, then *Notifications on this device > Turn on*. Run the workflow again to get a test notification.
 
+## Trying it on dev or qa
+
+You can start the job by hand for `dev` or `qa`. It reads that site's own data and sends only to the `TEST_EMAIL` account, whoever else is registered there. You get the real reminders for what is due on that account, at any time of day, or the sample if nothing is due. The hourly schedule is for production only.
+
+It uses the same three Gmail and test secrets as production, so there is nothing to add in GitHub. Setup, once:
+
+1. Open [Google Cloud Shell](https://shell.cloud.google.com/?project=moneymanagement-233c1) with the account that owns the projects and paste:
+   ```sh
+   rm -rf ~/mm-setup && git clone -b dev https://github.com/Manikantachittem/moneymanagement ~/mm-setup && bash ~/mm-setup/scripts/setup-test-reminders.sh
+   ```
+   It lets this workflow read and write the `dev` and `qa` databases, with no key to store. It doesn't touch production's data.
+2. Sign in on the [dev](https://affable-tangent-466122-f1.web.app) and [qa](https://bubbly-sentinel-467818-e6.web.app) sites with your `TEST_EMAIL` address, once each.
+
+Then open [Payment reminders](https://github.com/Manikantachittem/moneymanagement/actions/workflows/reminders.yml) > *Run workflow*, pick the branch, and pick `dev` or `qa`.
+
 ## Good to know
 
 - People who haven't signed in since reminders were added get theirs on US Central time. Signing in switches them to their own time zone.
