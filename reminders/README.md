@@ -6,7 +6,7 @@ It also emails people when a credit card's new bill comes out: on the card's bil
 
 Tapping **Mark paid** in the app stops them for that payment, as long as you paid at least the card's minimum due or the loan's monthly payment. Credit cards with nothing owed or a bill entered with a minimum due of 0, fixed deposits and sample data are left out.
 
-GitHub Actions runs the job (`.github/workflows/reminders.yml`) every hour. Each person gets theirs at the first run after 8 AM in their own time zone, once a day. If GitHub skips a run, the next one catches up, until 9 PM. It needs no paid Firebase plan.
+GitHub Actions is asked to run the job (`.github/workflows/reminders.yml`) every 15 minutes, but it skips many of those runs. Each person gets theirs at the first run after 8 AM in their own time zone, once a day, until 9 PM. It needs no paid Firebase plan.
 
 ## Setup (once)
 
@@ -29,7 +29,7 @@ GitHub Actions runs the job (`.github/workflows/reminders.yml`) every hour. Each
 
 ## Trying it on dev or qa
 
-You can start the job by hand for `dev` or `qa`. It reads that site's own data and sends only to the `TEST_EMAIL` account, whoever else is registered there. You get the real reminders for what is due on that account, at any time of day, or the sample if nothing is due. The hourly schedule is for production only.
+You can start the job by hand for `dev` or `qa`. It reads that site's own data and sends only to the `TEST_EMAIL` account, whoever else is registered there. You get the real reminders for what is due on that account, at any time of day, or the sample if nothing is due. The schedule is for production only.
 
 It uses the same three Gmail and test secrets as production, so there is nothing to add in GitHub. Setup, once:
 

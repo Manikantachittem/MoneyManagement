@@ -149,7 +149,7 @@ export async function run({ db, mailer, sender, testEmail, sendPush, listUsers, 
     } catch (err) { problem('One account', err); }
   }
   if (solo && !people.length) log('::warning::Nobody to test with. Set the TEST_EMAIL secret to the address you sign in to the app with, and sign in once on the site you are testing.');
-  if (count.waiting) log(`::warning::${count.waiting} emails are held back by the email limit or an email error. The next hourly run tries again.`);
+  if (count.waiting) log(`::warning::${count.waiting} emails are held back by the email limit or an email error. The next run tries again.`);
   log(`${rehearse ? `${rehearse}, test account only: ` : test ? 'Test: ' : ''}${count.emails} emails and ${count.notifications} notifications sent, ${count.removed} old devices removed, ${count.failed} failed.`);
   return count;
 }

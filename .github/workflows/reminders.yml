@@ -3,9 +3,9 @@
 name: Payment reminders
 on:
   schedule:
-    # Every hour, so it is morning somewhere for each user, and a delayed or skipped run is made up by the next one.
-    # The job only sends from 8 AM to 9 PM in each person's own time zone, and only once a day.
-    - cron: '17 * * * *'
+    # Every 15 minutes, because GitHub skips most scheduled runs (2 of the first 17 hourly ones started). More tries mean
+    # that one starts sooner after 8 AM. The job only sends from 8 AM to 9 PM in each person's own time zone, once a day.
+    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
     inputs:
       environment:
